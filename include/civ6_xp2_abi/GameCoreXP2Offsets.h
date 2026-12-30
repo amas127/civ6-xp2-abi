@@ -133,6 +133,7 @@ inline constexpr std::size_t kOffClimateDeforestType        = 0x160; // int32_t 
 inline constexpr std::size_t kOffClimateNextIceTurns        = 0x178; // int32_t NextIceLossTurns (mgr + 0x228)
 inline constexpr std::size_t kOffClimateNextSeaTurns        = 0x190; // int32_t NextSeaLevelRiseTurns (mgr + 0x240)
 inline constexpr std::size_t kOffTerrainLowlandModel        = 0x0A8; // embedded CoastalLowlandDataModel* inside live Map::Terrain::Manager
+inline constexpr std::size_t kOffFeatMgrIManagerThunk       = 0x018; // multiple-inheritance this-adjustment from Map::Feature::Manager* to Map::Feature::IManager*
 inline constexpr std::size_t kOffLowlandVecBegin            = lowland::kVecBegin; // const CoastalLowland* mpBegin inside CoastalLowlandDataModel
 inline constexpr std::size_t kOffLowlandVecEnd              = lowland::kVecEnd; // const CoastalLowland* mpEnd
 inline constexpr std::size_t kCoastalLowlandStride          = lowland::kStride; // sizeof(CoastalLowland) = 32 B
@@ -178,6 +179,9 @@ inline constexpr std::size_t kPolicySlotStride              = 0x008; // sizeof(P
 inline constexpr std::size_t kOffPolicySlotType             = 0x000; // int32_t m_eSlotType (GovernmentSlotTypes)
 inline constexpr std::size_t kOffPolicySlotPolicy           = 0x004; // int32_t m_ePolicy (PolicyTypes, -1 = empty)
 inline constexpr std::size_t kOffTreasuryAmenBankrupt       = 0x120; // int32_t bankruptcy amenities lost inside Player::Treasury (player + 0x780)
+inline constexpr std::size_t kTradeRouteStride              = 0x070; // sizeof(GameCore::Trade::Route) = 112 B (0x38F17A)
+inline constexpr std::size_t kOffTradeRouteId               = 0x000; // int32_t m_iID inside GameCore::Trade::Route (0x393DD0)
+inline constexpr std::size_t kOffTradeRouteStartTurn        = 0x004; // int32_t m_iStartTurn inside GameCore::Trade::Route (0x393DD0)
 inline constexpr std::size_t kOffTradeRouteTraderUnitId     = 0x00C; // int32_t m_kTraderUnitID.id inside GameCore::Trade::Route
 inline constexpr std::size_t kOffPlayerTechsQueueData       = 0x0E0; // const int32_t* m_pData contiguous tech queue inside Player::Techs
 inline constexpr std::size_t kOffPlayerTechsQueueSize       = 0x0F0; // uint32_t m_iSize tech queue count inside Player::Techs
@@ -220,6 +224,8 @@ inline constexpr std::size_t kOffPlayerRelHolyCoord         = 0x128; // PlotCoor
 
 // --- Governors, Eras, Influence & City-State Quests ---
 inline constexpr std::size_t kOffGameErasCurrentEra         = 0x0B8; // int32_t global world era index
+inline constexpr std::size_t kOffGameErasCurrentEraStart    = 0x0D0; // int32_t m_iCurrentEraStartTurn inside Game::Eras (FAutoVar at +0xC0; 0x1E5B80/0x1E5C30/0x08F8A1)
+inline constexpr std::size_t kOffGameErasNextCountdown      = 0x0E8; // int32_t m_iNextEraCountdown inside Game::Eras (FAutoVar at +0xD8; -1 inactive, 9..0 active; 0x1E5360/0x08F8DB)
 inline constexpr std::size_t kOffGameErasChoicesVec         = 0x2E0; // eastl::vector<PlayerChoices> (stride 0x68, +0x00 = eastl::vector<int32_t>)
 inline constexpr std::size_t kGameErasChoiceStride          = 0x068;
 inline constexpr std::size_t kOffGovPoints                  = 0x118; // int32_t m_iGovernorPoints

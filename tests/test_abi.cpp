@@ -291,6 +291,7 @@ static_assert(civ6_xp2_abi::offsets::kOffAiEconomicPlayer == 0x098u);
 static_assert(civ6_xp2_abi::offsets::kOffAiMilitaryPlayer == 0x090u);
 static_assert(civ6_xp2_abi::offsets::kOffReqSubject == 0x040u);
 static_assert(civ6_xp2_abi::offsets::kOffPlayerSubjectThunkAdj == 0x008u);
+static_assert(civ6_xp2_abi::offsets::kOffFeatMgrIManagerThunk == 0x018u);
 static_assert(civ6_xp2_abi::offsets::kSubjectVtblGetInterfaceSlot == 2u);
 static_assert(civ6_xp2_abi::offsets::kSubjectHolderVtblGetPlayerSlot == 1u);
 static_assert(civ6_xp2_abi::offsets::kDealItemVtblDtorSlot == 0u);
@@ -363,6 +364,7 @@ static_assert(civ6_xp2_abi::offsets::kComponentTypeCity == civ6_xp2_abi::kCompon
 // Spot-check promoted RVA constants in civ6_xp2_abi::rva.
 static_assert(civ6_xp2_abi::rva::kGameInstanceEdit == 0x951580u);
 static_assert(civ6_xp2_abi::rva::kGameProcessorEndTurn == 0x049900u);
+static_assert(civ6_xp2_abi::rva::kPlayerTradeGetRange == 0x33D710u);
 static_assert(civ6_xp2_abi::rva::kUnitGetArchState == civ6_xp2_abi::rva::kFAutoVarEdit);
 static_assert(civ6_xp2_abi::rva::kGlobalsEditMap == 0x044D40u);
 static_assert(civ6_xp2_abi::rva::kVtblFAutoVarCityPower == 0x9CA228u);
@@ -373,6 +375,14 @@ static_assert((civ6_xp2_abi::rva::kVtblResPlayerTarget - civ6_xp2_abi::rva::kVtb
                   civ6_xp2_abi::offsets::kResTargetVtblStride);
 static_assert(civ6_xp2_abi::rva::kGuidPlayerSubject == 0xA9A628u);
 static_assert(civ6_xp2_abi::rva::kGlobalParamsPtr == 0xB8AA70u);
+static_assert(civ6_xp2_abi::rva::kTradeMgrGetEarliestEnd == 0x38EFE0u);
+static_assert(civ6_xp2_abi::offsets::kTradeRouteStride == 0x070u);
+static_assert(civ6_xp2_abi::offsets::kOffTradeRouteId == 0x000u);
+static_assert(civ6_xp2_abi::offsets::kOffTradeRouteStartTurn == 0x004u);
+static_assert(civ6_xp2_abi::offsets::kOffTradeRouteTraderUnitId == 0x00Cu);
+static_assert(civ6_xp2_abi::offsets::kOffGameErasCurrentEra == 0x0B8u);
+static_assert(civ6_xp2_abi::offsets::kOffGameErasCurrentEraStart == 0x0D0u);
+static_assert(civ6_xp2_abi::offsets::kOffGameErasNextCountdown == 0x0E8u);
 
 int Check(bool cond, const char* msg) {
     if (!cond) {
