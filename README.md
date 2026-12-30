@@ -64,13 +64,20 @@ python3 tools/check_symdb_contracts.py \
   --profiler-targets /path/to/ProfilerTargets.h \
   --modules-dir /path/to/modules/gamecore \
   --rvas-header include/civ6_xp2_abi/GameCoreXP2Rvas.h
+# Validate downstream RVA header, detours, and C++ RVA call-site typedefs
+python3 tools/check_symdb_contracts.py \
+  --symdb /path/to/symdb.json \
+  --rvas-header /path/to/Rvas.h \
+  --rva-detours /path/to/RulesSession.cpp \
+  --rva-callsites /path/to/src
 ```
 
 Checks performed:
 1. Every named prologue RVA in `GameCoreTargets.h` resolves to a real `function` entry in `--symdb`.
 2. Every probe RVA in `ProfilerTargets.h` resolves to a real `function` entry, its human-readable label matches the demangled symbol, and generic 4-arg integer profiler probes do not target functions with `> 4` arguments or floating-point parameters/returns.
-3. Every hooked `__fastcall` detour `typedef` in `--modules-dir` matches the MSVC x64 mangled signature in `--symdb` (argument arity including implicit `this` and hidden SRET output pointers, plus floating-point argument/return conventions).
+3. Every hooked `__fastcall` detour `typedef` in `--modules-dir` (or `Detour*` function in `--rva-detours`) matches the MSVC x64 mangled signature in `--symdb` (argument arity including implicit `this` and hidden SRET output pointers, void/non-void and SRET pointer return conventions, plus floating-point and pointer-vs-scalar parameter conventions).
 4. Every function RVA (and vtable RVA) in `--rvas-header` (`GameCoreXP2Rvas.h` or a wrapper forwarding it) resolves to a matching `function` (or `vtable`) entry in `--symdb`.
+5. Every `reinterpret_cast<Fn*>(... + rva::k*)` call site in `--rva-callsites` (files or directories, tracking lexical brace scopes for `using Fn* = ... (CIV6_XP2_ABI_CALL*)`, `typedef`, and inline casts) matches the MSVC x64 mangled signature in `--symdb`.
 
 ## License
 

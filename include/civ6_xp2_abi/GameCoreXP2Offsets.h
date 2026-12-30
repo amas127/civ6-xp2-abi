@@ -663,8 +663,8 @@ inline constexpr uint32_t    kHashDiploKeepPromiseArtifacts = MakeHash("DIPLOACT
 inline constexpr uint32_t    kHashWarSurprise               = MakeHash("SURPRISE_WAR");
 
 // Common Player / City / Unit Operations, Commands, Parameters, Activities & Yields
-inline constexpr uint32_t    kHashPlayerOpChooseTech        = MakeHash("CHOOSE_TECH");
-inline constexpr uint32_t    kHashPlayerOpChooseCivic       = MakeHash("CHOOSE_CIVIC");
+inline constexpr uint32_t    kHashPlayerOpChooseTech        = MakeHash("RESEARCH");       // 0x6E273371 (Player::Operations::Manager::MakeRequest)
+inline constexpr uint32_t    kHashPlayerOpChooseCivic       = MakeHash("PROGRESS_CIVIC"); // 0x9FA5C528 (Player::Operations::Manager::MakeRequest)
 inline constexpr uint32_t    kHashCityOpBuild               = MakeHash("CITYOPERATION_BUILD");
 inline constexpr uint32_t    kHashCityCmdPurchase           = MakeHash("CITYCOMMAND_PURCHASE");
 inline constexpr uint32_t    kHashCityCmdSwapTileOwner      = MakeHash("CITYCOMMAND_SWAP_TILE_OWNER");

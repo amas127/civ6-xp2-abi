@@ -54,6 +54,34 @@ class MsvcSignature:
             flags.append(p.is_float)
         return flags
 
+    def abi_param_kinds(self) -> List[str]:
+        """Classify each x64 ABI parameter slot as 'ptr', 'float', 'int', or 'udt'."""
+        kinds: List[str] = []
+        if self.has_this:
+            kinds.append("ptr")
+        if self.has_sret:
+            kinds.append("ptr")
+        for p in self.params:
+            kinds.append(_msvc_param_abi_kind(p.raw))
+        return kinds
+
+
+def _msvc_param_abi_kind(raw: str) -> str:
+    r = raw
+    if r.startswith("?") and len(r) >= 2 and r[1] in ("A", "B", "C", "D"):
+        r = r[2:]
+    if r.startswith("$$C") and len(r) >= 4:
+        r = r[4:]
+    if not r:
+        return "int"
+    if r.startswith(("$$Q", "$$A6")) or r[0] in ("P", "Q", "R", "S", "A", "B"):
+        return "ptr"
+    if r[0] in ("M", "N", "O"):
+        return "float"
+    if r[0] in ("V", "U", "T"):
+        return "udt"
+    return "int"
+
 
 class MsvcMangleParseError(Exception):
     pass
@@ -587,6 +615,20 @@ def _strip_cpp_comments(text: str) -> str:
     return text
 
 
+def _strip_cpp_comments_keep_lines(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
+    text = re.sub(r"//[^\n]*", "", text)
+    return text
+
+
+def _mask_cpp_strings_keep_lines(text: str) -> str:
+    def _repl(m: re.Match) -> str:
+        s = m.group(0)
+        return '"' + "".join("\n" if ch == "\n" else " " for ch in s[1:-1]) + '"'
+
+    return re.sub(r'"(?:\\.|[^"\\])*"', _repl, text)
+
+
 def parse_gamecore_targets(path: pathlib.Path) -> List[Tuple[str, str, int]]:
     text = _strip_cpp_comments(path.read_text(encoding="utf-8"))
     entries: List[Tuple[str, str, int]] = []
@@ -695,14 +737,39 @@ class CppTypedef:
     def ret_is_pointer(self) -> bool:
         return "*" in self.ret_type
 
+    @property
+    def ret_is_void(self) -> bool:
+        return _cpp_type_abi_kind(self.ret_type) == "void"
+
     def param_is_float(self) -> List[bool]:
         return [_cpp_type_is_float(p) for p in self.params]
+
+    def param_abi_kinds(self) -> List[str]:
+        return [_cpp_type_abi_kind(p) for p in self.params]
 
 
 def _cpp_type_is_float(t: str) -> bool:
     if "*" in t or "&" in t:
         return False
     return bool(re.search(r"\b(?:float|double)\b", t))
+
+
+def _cpp_type_abi_kind(t: str) -> str:
+    cleaned = re.sub(r"\b(?:const|volatile|struct|class|enum)\b", "", t).strip()
+    if cleaned == "void":
+        return "void"
+    if "*" in cleaned or "&" in cleaned:
+        return "ptr"
+    if re.search(r"\b(?:float|double)\b", cleaned):
+        return "float"
+    if re.search(
+        r"\b(?:bool|char|wchar_t|short|int|long|signed|unsigned|"
+        r"int8_t|uint8_t|int16_t|uint16_t|int32_t|uint32_t|int64_t|uint64_t|"
+        r"size_t|ssize_t|ptrdiff_t|uintptr_t|intptr_t|DWORD|WORD|BYTE|BOOL|HRESULT)\b",
+        cleaned,
+    ):
+        return "int"
+    return "udt"
 
 
 def _split_cpp_params(param_str: str) -> List[str]:
@@ -1008,6 +1075,14 @@ def _compare_typedef_to_sig(
             f"[{sym_entry.mangled}]"
         )
 
+    # Check void return convention: calling a void MSVC function as non-void reads garbage RAX.
+    if sig.return_is_void and not sig.sret_ambiguous and not td.ret_is_void:
+        return (
+            f"[ModuleDetours] {filename}: kP_{pid} (0x{rva:x}, {sym_entry.demangled}) "
+            f"typedef {td.name} returns non-void {td.ret_type!r}, but MSVC returns void "
+            f"[{sym_entry.mangled}]"
+        )
+
     # Check floating-point return convention.
     if not sig.sret_ambiguous and (td.ret_is_float != sig.return_is_float):
         return (
@@ -1016,19 +1091,36 @@ def _compare_typedef_to_sig(
             f"[{sym_entry.mangled}]"
         )
 
-    # Check per-parameter floating-point convention.
+    # Check per-parameter floating-point & pointer-vs-scalar ABI conventions.
     msvc_floats = sig.abi_param_is_float()
+    msvc_kinds = sig.abi_param_kinds()
     if sig.sret_ambiguous and cpp_argc == expected + 1:
         # Insert hidden SRET slot right after `this` (or at 0 if static/free)
         insert_idx = 1 if sig.has_this else 0
         msvc_floats = msvc_floats[:insert_idx] + [False] + msvc_floats[insert_idx:]
+        msvc_kinds = msvc_kinds[:insert_idx] + ["ptr"] + msvc_kinds[insert_idx:]
 
+    cpp_kinds = td.param_abi_kinds()
     compare_len = min(len(cpp_floats), len(msvc_floats))
     for i in range(compare_len):
         if cpp_floats[i] != msvc_floats[i]:
             return (
                 f"[ModuleDetours] {filename}: kP_{pid} (0x{rva:x}, {sym_entry.demangled}) "
                 f"typedef {td.name} arg[{i}] float={cpp_floats[i]} mismatches MSVC arg[{i}] float={msvc_floats[i]} "
+                f"[{sym_entry.mangled}]"
+            )
+        mk = msvc_kinds[i]
+        ck = cpp_kinds[i]
+        if mk == "ptr" and ck == "int":
+            return (
+                f"[ModuleDetours] {filename}: kP_{pid} (0x{rva:x}, {sym_entry.demangled}) "
+                f"typedef {td.name} arg[{i}] ({td.params[i]!r}) is scalar int, but MSVC expects pointer/ref "
+                f"[{sym_entry.mangled}]"
+            )
+        if mk == "int" and ck == "ptr":
+            return (
+                f"[ModuleDetours] {filename}: kP_{pid} (0x{rva:x}, {sym_entry.demangled}) "
+                f"typedef {td.name} arg[{i}] ({td.params[i]!r}) is pointer/ref, but MSVC expects scalar int/enum/bool "
                 f"[{sym_entry.mangled}]"
             )
 
@@ -1222,6 +1314,283 @@ def check_rva_detours(
     return errors, total_hooks, checked_sigs
 
 
+_CALLSITE_USING_RE = re.compile(
+    r"\busing\s+([A-Za-z0-9_]+)\s*=\s*([^;={}]+?)\(\s*(?:CIV6_XP2_ABI_CALL|__cdecl|__fastcall|__stdcall)?\s*\*\s*\)\s*\(([^)]*)\)\s*;",
+    re.S,
+)
+_CALLSITE_TYPEDEF_RE = re.compile(
+    r"\btypedef\s+([^;={}]+?)\(\s*(?:CIV6_XP2_ABI_CALL|__cdecl|__fastcall|__stdcall)?\s*\*\s*([A-Za-z0-9_]+)\s*\)\s*\(([^)]*)\)\s*;",
+    re.S,
+)
+_CALLSITE_CAST_RE = re.compile(
+    r"\breinterpret_cast<\s*([^>]+?)\s*>\s*\(([^;{}]*?\brva::(k[A-Za-z0-9_]+)[^;{}]*?)\)",
+    re.S,
+)
+_CALLSITE_INLINE_FN_RE = re.compile(
+    r"^(.+?)\(\s*(?:CIV6_XP2_ABI_CALL|__cdecl|__fastcall|__stdcall)?\s*\*\s*\)\s*\(([^)]*)\)$",
+    re.S,
+)
+
+
+def parse_rva_callsites_file(
+    cpp_path: pathlib.Path,
+    rva_by_name: Dict[str, int],
+) -> Tuple[List[Tuple[int, str, int, CppTypedef]], List[str]]:
+    """Extract (line_no, rva_name, rva, CppTypedef) for `reinterpret_cast<Fn*>(... + rva::k*)` sites.
+
+    Tracks C++ lexical brace scopes so locally shadowed `using Fn*` / `typedef` aliases inside
+    different functions resolve to their enclosing scope's definition.
+    """
+    raw = cpp_path.read_text(encoding="utf-8")
+    clean = _mask_cpp_strings_keep_lines(_strip_cpp_comments_keep_lines(raw))
+
+    events: List[Tuple[int, int, str, object]] = []
+    for m in re.finditer(r"[{}]", clean):
+        events.append((m.start(), 0, "brace", m.group(0)))
+    for m in _CALLSITE_USING_RE.finditer(clean):
+        name = m.group(1)
+        ret_t = " ".join(m.group(2).split())
+        params = _split_cpp_params(" ".join(m.group(3).split()))
+        events.append((m.start(), 1, "td", (name, CppTypedef(name=name, ret_type=ret_t, params=params))))
+    for m in _CALLSITE_TYPEDEF_RE.finditer(clean):
+        ret_t = " ".join(m.group(1).split())
+        name = m.group(2)
+        params = _split_cpp_params(" ".join(m.group(3).split()))
+        events.append((m.start(), 1, "td", (name, CppTypedef(name=name, ret_type=ret_t, params=params))))
+    for m in _CALLSITE_CAST_RE.finditer(clean):
+        line_no = clean.count("\n", 0, m.start()) + 1
+        cast_type = " ".join(m.group(1).split())
+        expr = m.group(2)
+        rva_names = re.findall(r"\brva::(k[A-Za-z0-9_]+)\b", expr)
+        if rva_names:
+            events.append((m.start(), 2, "cast", (line_no, cast_type, rva_names)))
+
+    events.sort(key=lambda x: (x[0], x[1]))
+    scopes: List[Dict[str, CppTypedef]] = [{}]
+    results: List[Tuple[int, str, int, CppTypedef]] = []
+    unresolved_errors: List[str] = []
+
+    def _lookup_td(tname: str) -> Optional[CppTypedef]:
+        for sc in reversed(scopes):
+            if tname in sc:
+                return sc[tname]
+        return None
+
+    for _pos, _prio, kind, payload in events:
+        if kind == "brace":
+            if payload == "{":
+                scopes.append({})
+            elif len(scopes) > 1:
+                scopes.pop()
+        elif kind == "td":
+            name, td = payload  # type: ignore[misc]
+            scopes[-1][name] = td
+        elif kind == "cast":
+            line_no, cast_type, rva_names = payload  # type: ignore[misc]
+            td = _lookup_td(cast_type)
+            if td is None:
+                im = _CALLSITE_INLINE_FN_RE.match(cast_type)
+                if im:
+                    td = CppTypedef(
+                        name="<inline>",
+                        ret_type=" ".join(im.group(1).split()),
+                        params=_split_cpp_params(" ".join(im.group(2).split())),
+                    )
+            if td is None:
+                continue
+            for rname in rva_names:
+                if rname in rva_by_name:
+                    results.append((line_no, rname, rva_by_name[rname], td))
+                elif not (
+                    rname.startswith(("kOff", "kSize", "kVtbl", "kGuid", "kHash"))
+                    or rname.endswith(("Stride", "Slot", "Mask", "Count", "Ptr"))
+                ):
+                    unresolved_errors.append(
+                        f"[RvaCallsites] {cpp_path.name}:{line_no}: unknown function RVA symbol rva::{rname} for {td.name}"
+                    )
+
+    return results, unresolved_errors
+
+
+def _expand_callsite_paths(paths: Sequence[pathlib.Path]) -> List[pathlib.Path]:
+    expanded: List[pathlib.Path] = []
+    seen = set()
+    for p in paths:
+        if p.is_dir():
+            for child in sorted(p.rglob("*")):
+                if child.is_file() and child.suffix in (".cpp", ".cc", ".cxx", ".h", ".hpp"):
+                    rp = child.resolve()
+                    if rp not in seen:
+                        seen.add(rp)
+                        expanded.append(child)
+        else:
+            rp = p.resolve()
+            if rp not in seen:
+                seen.add(rp)
+                expanded.append(p)
+    return expanded
+
+
+def _parse_rva_doc_sigs_impl(
+    path: pathlib.Path,
+    visited: set,
+    doc_sigs: Dict[str, CppTypedef],
+) -> None:
+    resolved = path.resolve()
+    if resolved in visited or not resolved.is_file():
+        return
+    visited.add(resolved)
+
+    abi_include_dir = pathlib.Path(__file__).resolve().parent.parent / "include"
+    for raw_line in resolved.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        inc_m = re.match(r'^#\s*include\s+["<]([^">]+)[">]', line)
+        if inc_m:
+            inc_rel = inc_m.group(1)
+            if "rva" in pathlib.Path(inc_rel).name.lower():
+                for base in (resolved.parent, abi_include_dir):
+                    cand = base / inc_rel
+                    if cand.is_file():
+                        _parse_rva_doc_sigs_impl(cand, visited, doc_sigs)
+                        break
+            continue
+
+        m = re.match(
+            r"^(?:inline\s+|static\s+)?constexpr\s+(?:std::)?uintptr_t\s+(k[A-Za-z0-9_]+)\s*=\s*(?:0x[0-9a-fA-F]+|k[A-Za-z0-9_]+)[uUlL]*\s*;\s*//\s*(.+)$",
+            line,
+        )
+        if not m:
+            continue
+        name, comment = m.group(1), m.group(2).strip()
+        # Strip optional leading `[TAG]` prefixes (e.g. `[SRET]`) and inline `/* ... */` comments.
+        comment_clean = re.sub(r"^(?:\[[^\]]+\]\s*)+", "", comment)
+        comment_clean = re.sub(r"/\*.*?\*/", "", comment_clean)
+        cm = re.match(r"^([A-Za-z0-9_:<>\s\*&]+?)\s*\(([^)]*)\)", comment_clean)
+        if not cm:
+            continue
+        ret_t = " ".join(cm.group(1).split())
+        params = _split_cpp_params(" ".join(cm.group(2).split()))
+        if ret_t and (
+            " " not in ret_t
+            or any(
+                tok in ret_t
+                for tok in (
+                    "void",
+                    "bool",
+                    "int",
+                    "uint",
+                    "float",
+                    "double",
+                    "char",
+                    "size_t",
+                    "const",
+                    "*",
+                    "&",
+                    "PlotCoord",
+                    "ComponentID",
+                    "DefCollection",
+                    "FixedPoint",
+                )
+            )
+        ):
+            doc_sigs[name] = CppTypedef(name=f"header:{name}", ret_type=ret_t, params=params)
+
+
+def parse_rva_doc_sigs(path: pathlib.Path) -> Dict[str, CppTypedef]:
+    """Extract documented C++ signature comments (`// Ret (Arg0, ...)`) from an RVA header."""
+    doc_sigs: Dict[str, CppTypedef] = {}
+    _parse_rva_doc_sigs_impl(path, set(), doc_sigs)
+    return doc_sigs
+
+
+def check_rva_callsites(
+    symdb: SymDb,
+    callsite_paths: Sequence[pathlib.Path],
+    rva_by_name: Dict[str, int],
+    doc_sigs: Optional[Dict[str, CppTypedef]] = None,
+) -> Tuple[List[str], int, int, int]:
+    errors: List[str] = []
+    total_sites = 0
+    mangled_checked = 0
+    doc_checked = 0
+
+    files = _expand_callsite_paths(callsite_paths)
+    for cpp in files:
+        sites, unresolved = parse_rva_callsites_file(cpp, rva_by_name)
+        errors.extend(unresolved)
+        for line_no, rname, rva, td in sites:
+            total_sites += 1
+            funcs = symdb.functions_at(rva)
+            if not funcs:
+                errors.append(
+                    f"[RvaCallsites] {cpp.name}:{line_no}: {rname} (0x{rva:x}) is not a function in symdb"
+                )
+                continue
+            mangled_funcs = [f for f in funcs if f.mangled]
+            if not mangled_funcs:
+                # Fallback: validate unmangled symdb functions against verified header signature comments.
+                if doc_sigs and rname in doc_sigs:
+                    doc_checked += 1
+                    ds = doc_sigs[rname]
+                    if len(td.params) != len(ds.params):
+                        errors.append(
+                            f"[RvaCallsites] {cpp.name}:{line_no}: {rname} (0x{rva:x}, {funcs[0].demangled}) "
+                            f"typedef {td.name} has {len(td.params)} param(s), but verified header contract expects "
+                            f"{len(ds.params)} ({ds.ret_type} ({', '.join(ds.params)}))"
+                        )
+                    elif td.ret_is_float != ds.ret_is_float:
+                        errors.append(
+                            f"[RvaCallsites] {cpp.name}:{line_no}: {rname} (0x{rva:x}, {funcs[0].demangled}) "
+                            f"typedef {td.name} return float={td.ret_is_float} mismatches header contract float={ds.ret_is_float}"
+                        )
+                    elif td.param_is_float() != ds.param_is_float():
+                        errors.append(
+                            f"[RvaCallsites] {cpp.name}:{line_no}: {rname} (0x{rva:x}, {funcs[0].demangled}) "
+                            f"typedef {td.name} param float flags mismatch header contract ({ds.ret_type} ({', '.join(ds.params)}))"
+                        )
+                    elif ds.ret_is_void and not td.ret_is_void:
+                        errors.append(
+                            f"[RvaCallsites] {cpp.name}:{line_no}: {rname} (0x{rva:x}, {funcs[0].demangled}) "
+                            f"typedef {td.name} returns non-void {td.ret_type!r}, but header contract returns void"
+                        )
+                continue
+            parsed_sigs: List[Tuple[SymEntry, MsvcSignature]] = []
+            for f in mangled_funcs:
+                try:
+                    sig = parse_msvc_mangled(f.mangled)
+                except MsvcMangleParseError as exc:
+                    errors.append(
+                        f"[RvaCallsites] {cpp.name}:{line_no}: failed to parse MSVC mangled symbol "
+                        f"for {rname} (0x{rva:x}): {exc}"
+                    )
+                    continue
+                if sig is not None:
+                    parsed_sigs.append((f, sig))
+            if not parsed_sigs:
+                continue
+            mangled_checked += 1
+            cpp_argc = len(td.params)
+            cpp_floats = td.param_is_float()
+            best_err: Optional[str] = None
+            matched_any = False
+            for sym_entry, sig in parsed_sigs:
+                err = _compare_typedef_to_sig(
+                    f"{cpp.name}:{line_no}", rname, rva, td, cpp_argc, cpp_floats, sym_entry, sig
+                )
+                if err is None:
+                    matched_any = True
+                    break
+                if best_err is None:
+                    best_err = err
+            if not matched_any and best_err is not None:
+                errors.append(best_err.replace("[ModuleDetours]", "[RvaCallsites]").replace(f"kP_{rname}", rname))
+
+    if total_sites == 0 and not errors:
+        errors.append("[RvaCallsites] parsed 0 RVA call sites from --rva-callsites inputs")
+
+    return errors, total_sites, mangled_checked, doc_checked
+
+
 # ---------------------------------------------------------------------------
 # Built-in self-tests (100% synthetic clean-room fixtures)
 # ---------------------------------------------------------------------------
@@ -1263,6 +1632,12 @@ def run_self_tests() -> int:
                 "mangled": "??$AssignDo@H@@YAXAEAH0U?$integral_constant@_N$00@std@@@Z",
             },
             {
+                "rva": "0x10500",
+                "kind": "function",
+                "demangled": "Example::Player::Techs::GetNumResearched",
+                "mangled": "",
+            },
+            {
                 "rva": "0x180000",
                 "kind": "vtable",
                 "demangled": "Example::City::Queue::vftable",
@@ -1283,7 +1658,7 @@ def run_self_tests() -> int:
             '    P(CalcTemp, "Weather::CalcTempDelta", 0x10200, 0x90, 0xC3) \\\n'
             '    P(CalcYield, "Economy::CalcYield", 0x10300, 0x90, 0xC3) \\\n'
             '    P(AssignDo, "Detail::AssignDo", 0x10400, 0x90, 0xC3) \\\n'
-            '    P(Helper, "(internal helper)", 0x10500, 0x90, 0xC3)\n',
+            '    P(Helper, "(internal helper)", 0x10600, 0x90, 0xC3)\n',
             encoding="utf-8",
         )
 
@@ -1541,7 +1916,164 @@ def run_self_tests() -> int:
             print(f"SELF-TEST FAIL: mismatched plugin detour returned {rc12}, expected 1", file=sys.stderr)
             return 1
 
-    print("check_symdb_contracts.py self-tests PASSED (13/13 cases: baseline + wrappers + rva-detours + negative contract checks)")
+        # Test 12: Valid --rva-callsites (scoped shadowed using Fn*, inline cast, SRET, float, void, unmangled header contract).
+        callsite_rvas = tmp / "Rvas_callsites.h"
+        callsite_rvas.write_text(
+            "inline constexpr std::uintptr_t kGetBuildCost = 0x10000;\n"
+            "inline constexpr std::uintptr_t kDoTurn       = 0x10100;\n"
+            "inline constexpr std::uintptr_t kCalcTemp     = 0x10200;\n"
+            "inline constexpr std::uintptr_t kCalcYield    = 0x10300;\n"
+            "inline constexpr std::uintptr_t kAssignDo     = 0x10400;\n"
+            "inline constexpr std::uintptr_t kNumRes       = 0x10500; // int32_t (const Player::Techs*, bool bIncludeRepeatables)\n",
+            encoding="utf-8",
+        )
+        good_cs_dir = tmp / "callsites_good"
+        good_cs_dir.mkdir()
+        (good_cs_dir / "GoodCalls.cpp").write_text(
+            "void f1(uintptr_t gcBase, void* q, void* e, void* dst, const void* src) {\n"
+            "    using Fn = int32_t (CIV6_XP2_ABI_CALL*)(void*, int32_t, int32_t, int32_t);\n"
+            "    (void)reinterpret_cast<Fn>(gcBase + rva::kGetBuildCost)(q, 1, 2, 3);\n"
+            "    int32_t out = 0;\n"
+            "    using FnSret = int32_t* (CIV6_XP2_ABI_CALL*)(void*, int32_t*, int32_t);\n"
+            "    reinterpret_cast<FnSret>(gcBase + rva::kCalcYield)(e, &out, 0);\n"
+            "    reinterpret_cast<void (CIV6_XP2_ABI_CALL*)(void*, const void*)>(gcBase + rva::kAssignDo)(dst, src);\n"
+            "}\n"
+            "void f2(uintptr_t gcBase, void* w, void* p, const void* t) {\n"
+            "    // Shadow `using Fn` with a different signature in a sibling scope.\n"
+            "    using Fn = float (CIV6_XP2_ABI_CALL*)(void*, int32_t);\n"
+            "    (void)reinterpret_cast<Fn>(gcBase + rva::kCalcTemp)(w, 0);\n"
+            "    using FnVoid = void (CIV6_XP2_ABI_CALL*)(void*, bool);\n"
+            "    reinterpret_cast<FnVoid>(gcBase + rva::kDoTurn)(p, true);\n"
+            "    using FnUnmangled = int32_t (CIV6_XP2_ABI_CALL*)(const void*, bool);\n"
+            "    (void)reinterpret_cast<FnUnmangled>(gcBase + rva::kNumRes)(t, false);\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        rc13 = run_checks(
+            symdb_path=symdb_path,
+            rvas_header=callsite_rvas,
+            rva_callsites=[good_cs_dir],
+            quiet=True,
+        )
+        if rc13 != 0:
+            print(f"SELF-TEST FAIL: valid --rva-callsites returned {rc13}, expected 0", file=sys.stderr)
+            return 1
+
+        # Test 13: Dropped argument at --rva-callsites (e.g. 1 arg instead of 4) must fail.
+        bad_cs_arity = tmp / "BadCallArity.cpp"
+        bad_cs_arity.write_text(
+            "void f(uintptr_t gcBase, void* q) {\n"
+            "    using FnBad = int32_t (CIV6_XP2_ABI_CALL*)(void*);\n"
+            "    (void)reinterpret_cast<FnBad>(gcBase + rva::kGetBuildCost)(q);\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        rc14 = run_checks(
+            symdb_path=symdb_path,
+            rvas_header=callsite_rvas,
+            rva_callsites=[bad_cs_arity],
+            quiet=True,
+        )
+        if rc14 != 1:
+            print(f"SELF-TEST FAIL: dropped-arg callsite returned {rc14}, expected 1", file=sys.stderr)
+            return 1
+
+        # Test 14: Missing SRET at --rva-callsites must fail.
+        bad_cs_sret = tmp / "BadCallSret.cpp"
+        bad_cs_sret.write_text(
+            "void f(uintptr_t gcBase, void* e) {\n"
+            "    using FnBad = int32_t (CIV6_XP2_ABI_CALL*)(void*, int32_t);\n"
+            "    (void)reinterpret_cast<FnBad>(gcBase + rva::kCalcYield)(e, 0);\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        rc15 = run_checks(
+            symdb_path=symdb_path,
+            rvas_header=callsite_rvas,
+            rva_callsites=[bad_cs_sret],
+            quiet=True,
+        )
+        if rc15 != 1:
+            print(f"SELF-TEST FAIL: missing-SRET callsite returned {rc15}, expected 1", file=sys.stderr)
+            return 1
+
+        # Test 15: Calling void MSVC function via non-void typedef at --rva-callsites must fail.
+        bad_cs_void = tmp / "BadCallVoid.cpp"
+        bad_cs_void.write_text(
+            "void f(uintptr_t gcBase, void* p) {\n"
+            "    using FnBad = bool (CIV6_XP2_ABI_CALL*)(void*, bool);\n"
+            "    (void)reinterpret_cast<FnBad>(gcBase + rva::kDoTurn)(p, true);\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        rc16 = run_checks(
+            symdb_path=symdb_path,
+            rvas_header=callsite_rvas,
+            rva_callsites=[bad_cs_void],
+            quiet=True,
+        )
+        if rc16 != 1:
+            print(f"SELF-TEST FAIL: void-return mismatch callsite returned {rc16}, expected 1", file=sys.stderr)
+            return 1
+
+        # Test 16: Passing scalar int where MSVC expects pointer/ref at --rva-callsites must fail.
+        bad_cs_ptr = tmp / "BadCallPtr.cpp"
+        bad_cs_ptr.write_text(
+            "void f(uintptr_t gcBase) {\n"
+            "    using FnBad = void (CIV6_XP2_ABI_CALL*)(int32_t, const void*);\n"
+            "    reinterpret_cast<FnBad>(gcBase + rva::kAssignDo)(0, nullptr);\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        rc17 = run_checks(
+            symdb_path=symdb_path,
+            rvas_header=callsite_rvas,
+            rva_callsites=[bad_cs_ptr],
+            quiet=True,
+        )
+        if rc17 != 1:
+            print(f"SELF-TEST FAIL: ptr-vs-scalar mismatch callsite returned {rc17}, expected 1", file=sys.stderr)
+            return 1
+
+        # Test 17: Float return mismatch at --rva-callsites must fail.
+        bad_cs_float = tmp / "BadCallFloat.cpp"
+        bad_cs_float.write_text(
+            "void f(uintptr_t gcBase, void* w) {\n"
+            "    using FnBad = int32_t (CIV6_XP2_ABI_CALL*)(void*, int32_t);\n"
+            "    (void)reinterpret_cast<FnBad>(gcBase + rva::kCalcTemp)(w, 0);\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        rc18 = run_checks(
+            symdb_path=symdb_path,
+            rvas_header=callsite_rvas,
+            rva_callsites=[bad_cs_float],
+            quiet=True,
+        )
+        if rc18 != 1:
+            print(f"SELF-TEST FAIL: float-return mismatch callsite returned {rc18}, expected 1", file=sys.stderr)
+            return 1
+
+        # Test 18: Dropped arg on unmangled symdb function caught via verified header signature comment.
+        bad_cs_unmangled = tmp / "BadCallUnmangled.cpp"
+        bad_cs_unmangled.write_text(
+            "void f(uintptr_t gcBase, const void* t) {\n"
+            "    using FnBad = int32_t (CIV6_XP2_ABI_CALL*)(const void*);\n"
+            "    (void)reinterpret_cast<FnBad>(gcBase + rva::kNumRes)(t);\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        rc19 = run_checks(
+            symdb_path=symdb_path,
+            rvas_header=callsite_rvas,
+            rva_callsites=[bad_cs_unmangled],
+            quiet=True,
+        )
+        if rc19 != 1:
+            print(f"SELF-TEST FAIL: unmangled dropped-arg callsite returned {rc19}, expected 1", file=sys.stderr)
+            return 1
+
+    print("check_symdb_contracts.py self-tests PASSED (20/20 cases: baseline + wrappers + rva-detours + rva-callsites + unmangled fallback + negative contract checks)")
     return 0
 
 
@@ -1556,6 +2088,7 @@ def run_checks(
     modules_dir: Optional[pathlib.Path] = None,
     rvas_header: Optional[pathlib.Path] = None,
     rva_detours: Optional[Sequence[pathlib.Path]] = None,
+    rva_callsites: Optional[Sequence[pathlib.Path]] = None,
     verbose: bool = False,
     quiet: bool = False,
 ) -> int:
@@ -1585,9 +2118,11 @@ def run_checks(
             all_errors.extend(errs)
             summary_parts.append(f"ModuleDetours={hook_cnt} (mangled_checked={sig_cnt})")
 
+    rva_doc_sigs: Dict[str, CppTypedef] = {}
     if rvas_header is not None:
         func_rvas, _, _ = parse_rvas_header(rvas_header)
         rva_by_name = {name: val for name, val in func_rvas}
+        rva_doc_sigs = parse_rva_doc_sigs(rvas_header)
         errs, fn_cnt, vtbl_cnt, data_cnt = check_rvas_header(symdb, rvas_header)
         all_errors.extend(errs)
         summary_parts.append(f"RvasHeader={fn_cnt} funcs + {vtbl_cnt} vtables + {data_cnt} data")
@@ -1599,6 +2134,14 @@ def run_checks(
             errs, hook_cnt, sig_cnt = check_rva_detours(symdb, rva_detours, rva_by_name)
             all_errors.extend(errs)
             summary_parts.append(f"RvaDetours={hook_cnt} (mangled_checked={sig_cnt})")
+
+    if rva_callsites:
+        if not rva_by_name:
+            all_errors.append("[RvaCallsites] --rva-callsites requires --rvas-header to map rva::k* symbols to RVAs")
+        else:
+            errs, site_cnt, sig_cnt, doc_cnt = check_rva_callsites(symdb, rva_callsites, rva_by_name, rva_doc_sigs)
+            all_errors.extend(errs)
+            summary_parts.append(f"RvaCallsites={site_cnt} (mangled_checked={sig_cnt}, doc_checked={doc_cnt})")
 
     if not quiet:
         if verbose:
@@ -1631,6 +2174,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         action="append",
         help="Path to C++ source file(s) registering detours via rva::k* constants (may be repeated)",
     )
+    parser.add_argument(
+        "--rva-callsites",
+        type=pathlib.Path,
+        action="append",
+        help="Path to C++ source file(s) or directory(ies) calling RVAs via reinterpret_cast<Fn*>(... + rva::k*) (may be repeated)",
+    )
     parser.add_argument("--run-self-tests", action="store_true", help="Run built-in unit tests and exit")
     parser.add_argument("-v", "--verbose", action="store_true", help="Print informational notes")
     args = parser.parse_args(argv)
@@ -1641,9 +2190,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.symdb is None:
         parser.error("--symdb is required unless --run-self-tests is specified")
 
-    if not any([args.gamecore_targets, args.profiler_targets, args.modules_dir, args.rvas_header, args.rva_detours]):
+    if not any(
+        [
+            args.gamecore_targets,
+            args.profiler_targets,
+            args.modules_dir,
+            args.rvas_header,
+            args.rva_detours,
+            args.rva_callsites,
+        ]
+    ):
         parser.error(
-            "at least one of --gamecore-targets, --profiler-targets, --modules-dir, --rvas-header, or --rva-detours is required"
+            "at least one of --gamecore-targets, --profiler-targets, --modules-dir, --rvas-header, --rva-detours, or --rva-callsites is required"
         )
 
     return run_checks(
@@ -1653,6 +2211,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         modules_dir=args.modules_dir,
         rvas_header=args.rvas_header,
         rva_detours=args.rva_detours,
+        rva_callsites=args.rva_callsites,
         verbose=args.verbose,
     )
 

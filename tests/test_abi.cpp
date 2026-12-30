@@ -210,6 +210,10 @@ static_assert(kHashNull == 0u);
 
 // Verify all promoted precomputed kHash* constants in GameCoreXP2Offsets.h match MakeHash(...).
 static_assert(civ6_xp2_abi::offsets::kHashPlayerOpMoveGreatWork == civ6_xp2_abi::MakeHash("MOVE_GREAT_WORK"));
+static_assert(civ6_xp2_abi::offsets::kHashPlayerOpChooseTech == civ6_xp2_abi::MakeHash("RESEARCH"));
+static_assert(civ6_xp2_abi::offsets::kHashPlayerOpChooseTech == 0x6E273371u);
+static_assert(civ6_xp2_abi::offsets::kHashPlayerOpChooseCivic == civ6_xp2_abi::MakeHash("PROGRESS_CIVIC"));
+static_assert(civ6_xp2_abi::offsets::kHashPlayerOpChooseCivic == 0x9FA5C528u);
 static_assert(civ6_xp2_abi::offsets::kHashParamPlayerOne == civ6_xp2_abi::MakeHash("PARAM_PLAYER_ONE"));
 static_assert(civ6_xp2_abi::offsets::kHashParamCitySrc == civ6_xp2_abi::MakeHash("PARAM_CITY_SRC"));
 static_assert(civ6_xp2_abi::offsets::kHashParamCityDest == civ6_xp2_abi::MakeHash("PARAM_CITY_DEST"));
@@ -364,6 +368,9 @@ static_assert(civ6_xp2_abi::offsets::kComponentTypeCity == civ6_xp2_abi::kCompon
 // Spot-check promoted RVA constants in civ6_xp2_abi::rva.
 static_assert(civ6_xp2_abi::rva::kGameInstanceEdit == 0x951580u);
 static_assert(civ6_xp2_abi::rva::kGameProcessorEndTurn == 0x049900u);
+static_assert(civ6_xp2_abi::rva::kFeatureGetIceLossEvent == 0x723A00u);
+static_assert(civ6_xp2_abi::rva::kTechsGetNumResearched == 0x332EB0u);
+static_assert(civ6_xp2_abi::rva::kPlayerStatsMilitaryStr == 0x32ADB0u);
 static_assert(civ6_xp2_abi::rva::kPlayerTradeGetRange == 0x33D710u);
 static_assert(civ6_xp2_abi::rva::kUnitGetArchState == civ6_xp2_abi::rva::kFAutoVarEdit);
 static_assert(civ6_xp2_abi::rva::kGlobalsEditMap == 0x044D40u);
