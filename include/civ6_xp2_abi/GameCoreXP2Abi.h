@@ -1,7 +1,7 @@
 #pragma once
 
 // Clean-room C++17 ABI definitions for Civilization VI: Gathering Storm (XP2)
-// single-player modding interoperability (baseline build 1.0.12.74, x86-64).
+// single-player modding interoperability (x86-64; tested on build 1.0.12.74).
 //
 // Design constraints:
 //   - Pure C++17 constexpr header: zero Windows headers, zero STL, zero runtime logic,
@@ -14,11 +14,11 @@ namespace civ6_xp2_abi {
 
 static_assert(sizeof(void*) == 8, "civ6_xp2_abi targets the 64-bit x86-64 GameCore_XP2 ABI");
 
-// Target binary baseline metadata.
-inline constexpr const char* kTargetBuildVersion = "1.0.12.74";
+// Currently tested/verified GameCore_XP2 build version (multi-version target).
+inline constexpr const char* kTestedBuildVersion = "1.0.12.74";
 
 // ---------------------------------------------------------------------------
-// Verified numeric struct field offsets & layout constants (1.0.12.74, x64)
+// Verified numeric struct field offsets & layout constants (x64, tested on 1.0.12.74)
 // ---------------------------------------------------------------------------
 
 namespace game {

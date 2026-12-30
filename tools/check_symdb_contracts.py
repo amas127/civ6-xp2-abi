@@ -609,14 +609,34 @@ def parse_profiler_targets(path: pathlib.Path) -> List[Tuple[int, str, str, int,
     return entries
 
 
-def parse_rvas_header(path: pathlib.Path) -> Tuple[List[Tuple[str, int]], List[Tuple[str, int]]]:
-    """Return (function_rvas, vtable_rvas) extracted from an Rvas.h header."""
-    text = path.read_text(encoding="utf-8")
-    func_rvas: List[Tuple[str, int]] = []
-    vtbl_rvas: List[Tuple[str, int]] = []
+def _parse_rvas_header_impl(
+    path: pathlib.Path,
+    visited: set,
+    func_rvas: List[Tuple[str, int]],
+    vtbl_rvas: List[Tuple[str, int]],
+    data_rvas: List[Tuple[str, int]],
+) -> None:
+    resolved = path.resolve()
+    if resolved in visited or not resolved.is_file():
+        return
+    visited.add(resolved)
+
+    text = _strip_cpp_comments(resolved.read_text(encoding="utf-8"))
+    abi_include_dir = pathlib.Path(__file__).resolve().parent.parent / "include"
 
     for raw_line in text.splitlines():
-        line = re.sub(r"//.*", "", raw_line).strip()
+        line = raw_line.strip()
+        inc_m = re.match(r'^#\s*include\s+["<]([^">]+)[">]', line)
+        if inc_m:
+            inc_rel = inc_m.group(1)
+            if "rva" in pathlib.Path(inc_rel).name.lower():
+                for base in (resolved.parent, abi_include_dir):
+                    cand = base / inc_rel
+                    if cand.is_file():
+                        _parse_rvas_header_impl(cand, visited, func_rvas, vtbl_rvas, data_rvas)
+                        break
+            continue
+
         m = re.match(
             r"^(?:inline\s+|static\s+)?constexpr\s+(?:std::)?uintptr_t\s+(k[A-Za-z0-9_]+)\s*=\s*(0x[0-9a-fA-F]+)[uUlL]*\s*;",
             line,
@@ -627,20 +647,29 @@ def parse_rvas_header(path: pathlib.Path) -> Tuple[List[Tuple[str, int]], List[T
         if name.startswith("kVtbl"):
             vtbl_rvas.append((name, val))
             continue
-        # Skip struct offsets, strides, sizes, GUIDs, data global pointers, and small constants.
+        if name.startswith("kGuid") or (name.startswith("kGlobal") and name.endswith("Ptr")):
+            data_rvas.append((name, val))
+            continue
+        # Skip struct offsets, strides, sizes, and small constants in legacy mixed headers.
         if (
             name.startswith("kOff")
             or name.startswith("kSize")
-            or name.startswith("kGuid")
             or name.endswith("Stride")
-            or name.endswith("Size")
-            or name.endswith("Ptr")
             or val < 0x1000
         ):
             continue
         func_rvas.append((name, val))
 
-    return func_rvas, vtbl_rvas
+
+def parse_rvas_header(
+    path: pathlib.Path,
+) -> Tuple[List[Tuple[str, int]], List[Tuple[str, int]], List[Tuple[str, int]]]:
+    """Return (function_rvas, vtable_rvas, data_rvas) extracted from GameCoreXP2Rvas.h or a wrapper Rvas.h."""
+    func_rvas: List[Tuple[str, int]] = []
+    vtbl_rvas: List[Tuple[str, int]] = []
+    data_rvas: List[Tuple[str, int]] = []
+    _parse_rvas_header_impl(path, set(), func_rvas, vtbl_rvas, data_rvas)
+    return func_rvas, vtbl_rvas, data_rvas
 
 
 @dataclass
@@ -1000,9 +1029,15 @@ def _compare_typedef_to_sig(
 def check_rvas_header(
     symdb: SymDb,
     rvas_path: pathlib.Path,
-) -> Tuple[List[str], int, int]:
+) -> Tuple[List[str], int, int, int]:
     errors: List[str] = []
-    func_rvas, vtbl_rvas = parse_rvas_header(rvas_path)
+    func_rvas, vtbl_rvas, data_rvas = parse_rvas_header(rvas_path)
+
+    if not func_rvas and not vtbl_rvas and not data_rvas:
+        errors.append(
+            f"[RvasHeader] parsed 0 RVAs from {rvas_path} (empty header or unresolved wrapper #include)"
+        )
+        return errors, 0, 0, 0
 
     for name, rva in func_rvas:
         if not symdb.functions_at(rva):
@@ -1030,7 +1065,13 @@ def check_rvas_header(
                     f"[RvasHeader] {name} = 0x{rva:x} is not found in symdb"
                 )
 
-    return errors, len(func_rvas), len(vtbl_rvas)
+    for name, rva in data_rvas:
+        if rva < 0x1000 or (symdb.base_size_of_image and rva >= symdb.base_size_of_image):
+            errors.append(
+                f"[RvasHeader] data RVA {name} = 0x{rva:x} out of image bounds (size=0x{symdb.base_size_of_image:x})"
+            )
+
+    return errors, len(func_rvas), len(vtbl_rvas), len(data_rvas)
 
 
 # ---------------------------------------------------------------------------
@@ -1100,16 +1141,27 @@ def run_self_tests() -> int:
 
         good_probes = tmp / "ProfilerTargets_good.h"
         good_probes.write_text(
-            '#define CIV6PERF_PROBES(X) \\\n'
+            '#define EXAMPLE_PROBES(X) \\\n'
             '    X(0, "AI::Planner::DoTurnActivate", "ai", 0x10100, kProbeFlagNone, 0x90, 0xC3)\n',
             encoding="utf-8",
         )
 
-        good_rvas = tmp / "Rvas_good.h"
+        good_rvas = tmp / "GameCoreXP2Rvas.h"
         good_rvas.write_text(
-            "inline constexpr uintptr_t kGetBuildCost = 0x10000;\n"
-            "inline constexpr uintptr_t kVtblQueue = 0x180000;\n"
-            "inline constexpr uintptr_t kOffQueueCount = 0x010;\n",
+            "namespace civ6_xp2_abi::rva {\n"
+            "inline constexpr std::uintptr_t kGetBuildCost = 0x10000;\n"
+            "inline constexpr std::uintptr_t kVtblQueue = 0x180000;\n"
+            "inline constexpr std::uintptr_t kGuidExample = 0x190000;\n"
+            "inline constexpr std::uintptr_t kGlobalParamsPtr = 0x190010;\n"
+            "inline constexpr std::uintptr_t kOffQueueCount = 0x010;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+
+        good_wrapper_rvas = tmp / "Rvas_wrapper.h"
+        good_wrapper_rvas.write_text(
+            '#include "GameCoreXP2Rvas.h"\n'
+            "namespace wrapper { using namespace civ6_xp2_abi::rva; }\n",
             encoding="utf-8",
         )
 
@@ -1161,7 +1213,7 @@ def run_self_tests() -> int:
         # Test 2: Wrong probe label in ProfilerTargets.h must fail with exit code 1.
         bad_label_probes = tmp / "ProfilerTargets_bad_label.h"
         bad_label_probes.write_text(
-            '#define CIV6PERF_PROBES(X) \\\n'
+            '#define EXAMPLE_PROBES(X) \\\n'
             '    X(0, "AI::WrongClass::WrongMethod", "ai", 0x10100, kProbeFlagNone, 0x90, 0xC3)\n',
             encoding="utf-8",
         )
@@ -1233,15 +1285,62 @@ def run_self_tests() -> int:
             print(f"SELF-TEST FAIL: missing SRET returned {rc5}, expected 1", file=sys.stderr)
             return 1
 
-        # Test 6: Wrong RVA in Rvas.h must fail with exit code 1.
+        # Test 6: Wrong function RVA in GameCoreXP2Rvas.h / Rvas.h must fail with exit code 1.
         bad_rvas = tmp / "Rvas_bad.h"
-        bad_rvas.write_text("inline constexpr uintptr_t kBrokenFn = 0x10008;\n", encoding="utf-8")
+        bad_rvas.write_text("inline constexpr std::uintptr_t kBrokenFn = 0x10008;\n", encoding="utf-8")
         rc6 = run_checks(symdb_path=symdb_path, rvas_header=bad_rvas, quiet=True)
         if rc6 != 1:
             print(f"SELF-TEST FAIL: bad Rvas.h entry returned {rc6}, expected 1", file=sys.stderr)
             return 1
 
-    print("check_symdb_contracts.py self-tests PASSED (7/7 cases: baseline + 6 negative contract checks)")
+        # Test 7: Wrapper Rvas.h forwarding GameCoreXP2Rvas.h (both "..." and <...>) must resolve entries.
+        wrapper_fns, wrapper_vtbls, wrapper_data = parse_rvas_header(good_wrapper_rvas)
+        if len(wrapper_fns) != 1 or len(wrapper_vtbls) != 1 or len(wrapper_data) != 2:
+            print(
+                f"SELF-TEST FAIL: wrapper Rvas.h parsed {len(wrapper_fns)} funcs + {len(wrapper_vtbls)} vtables + {len(wrapper_data)} data, expected 1+1+2",
+                file=sys.stderr,
+            )
+            return 1
+        rc7 = run_checks(symdb_path=symdb_path, rvas_header=good_wrapper_rvas, quiet=True)
+        if rc7 != 0:
+            print(f"SELF-TEST FAIL: valid wrapper Rvas.h returned {rc7}, expected 0", file=sys.stderr)
+            return 1
+
+        angle_wrapper = tmp / "Rvas_angle_wrapper.h"
+        angle_wrapper.write_text("#include <GameCoreXP2Rvas.h>\n", encoding="utf-8")
+        afns, avtbls, adata = parse_rvas_header(angle_wrapper)
+        if len(afns) != 1 or len(avtbls) != 1 or len(adata) != 2:
+            print(
+                f"SELF-TEST FAIL: angle-bracket wrapper parsed {len(afns)}+{len(avtbls)}+{len(adata)}, expected 1+1+2",
+                file=sys.stderr,
+            )
+            return 1
+
+        # Test 8: Wrong vtable RVA in RVA header must fail with exit code 1.
+        bad_vtbl = tmp / "Rvas_bad_vtbl.h"
+        bad_vtbl.write_text("inline constexpr std::uintptr_t kVtblBroken = 0x180008;\n", encoding="utf-8")
+        rc8 = run_checks(symdb_path=symdb_path, rvas_header=bad_vtbl, quiet=True)
+        if rc8 != 1:
+            print(f"SELF-TEST FAIL: bad vtable RVA returned {rc8}, expected 1", file=sys.stderr)
+            return 1
+
+        # Test 9: Empty / unresolved RVA header must fail (no silent 0-RVA pass).
+        empty_rvas = tmp / "Rvas_empty.h"
+        empty_rvas.write_text('#include "NonExistentRvas.h"\n', encoding="utf-8")
+        rc9 = run_checks(symdb_path=symdb_path, rvas_header=empty_rvas, quiet=True)
+        if rc9 != 1:
+            print(f"SELF-TEST FAIL: empty RVA header returned {rc9}, expected 1", file=sys.stderr)
+            return 1
+
+        # Test 10: Out-of-bounds data RVA must fail with exit code 1.
+        oob_data_rvas = tmp / "Rvas_oob_data.h"
+        oob_data_rvas.write_text("inline constexpr std::uintptr_t kGlobalParamsPtr = 0x300000;\n", encoding="utf-8")
+        rc10 = run_checks(symdb_path=symdb_path, rvas_header=oob_data_rvas, quiet=True)
+        if rc10 != 1:
+            print(f"SELF-TEST FAIL: OOB data RVA returned {rc10}, expected 1", file=sys.stderr)
+            return 1
+
+    print("check_symdb_contracts.py self-tests PASSED (11/11 cases: baseline + wrappers + 9 negative contract checks)")
     return 0
 
 
@@ -1284,9 +1383,9 @@ def run_checks(
             summary_parts.append(f"ModuleDetours={hook_cnt} (mangled_checked={sig_cnt})")
 
     if rvas_header is not None:
-        errs, fn_cnt, vtbl_cnt = check_rvas_header(symdb, rvas_header)
+        errs, fn_cnt, vtbl_cnt, data_cnt = check_rvas_header(symdb, rvas_header)
         all_errors.extend(errs)
-        summary_parts.append(f"RvasHeader={fn_cnt} funcs + {vtbl_cnt} vtables")
+        summary_parts.append(f"RvasHeader={fn_cnt} funcs + {vtbl_cnt} vtables + {data_cnt} data")
 
     if not quiet:
         if verbose:
@@ -1308,11 +1407,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description="Validate Civ VI XP2 target headers, profiler probes, detour typedefs, and RVAs against an external symdb JSON."
     )
-    parser.add_argument("--symdb", type=pathlib.Path, help="Path to external GameCore.symdb.json")
+    parser.add_argument("--symdb", type=pathlib.Path, help="Path to external symdb JSON")
     parser.add_argument("--gamecore-targets", type=pathlib.Path, help="Path to GameCoreTargets.h")
     parser.add_argument("--profiler-targets", type=pathlib.Path, help="Path to ProfilerTargets.h")
     parser.add_argument("--modules-dir", type=pathlib.Path, help="Directory of module .cpp files with detour typedefs")
-    parser.add_argument("--rvas-header", type=pathlib.Path, help="Path to Rvas.h header")
+    parser.add_argument("--rvas-header", type=pathlib.Path, help="Path to GameCoreXP2Rvas.h or downstream Rvas.h header")
     parser.add_argument("--run-self-tests", action="store_true", help="Run built-in unit tests and exit")
     parser.add_argument("-v", "--verbose", action="store_true", help="Print informational notes")
     args = parser.parse_args(argv)

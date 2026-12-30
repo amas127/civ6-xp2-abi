@@ -1,5 +1,7 @@
 #include "civ6_xp2_abi/CivHash.h"
 #include "civ6_xp2_abi/GameCoreXP2Abi.h"
+#include "civ6_xp2_abi/GameCoreXP2Offsets.h"
+#include "civ6_xp2_abi/GameCoreXP2Rvas.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -142,6 +144,61 @@ static_assert(kHashEmpty == 0xFFFFFFFFu);
 static_assert(kHashCheck == 0x340BC6D9u);
 static_assert(kHashNull == 0u);
 
+// Verify all promoted precomputed kHash* constants in GameCoreXP2Offsets.h match MakeHash(...).
+static_assert(civ6_xp2_abi::offsets::kHashPlayerOpMoveGreatWork == civ6_xp2_abi::MakeHash("MOVE_GREAT_WORK"));
+static_assert(civ6_xp2_abi::offsets::kHashParamPlayerOne == civ6_xp2_abi::MakeHash("PARAM_PLAYER_ONE"));
+static_assert(civ6_xp2_abi::offsets::kHashParamCitySrc == civ6_xp2_abi::MakeHash("PARAM_CITY_SRC"));
+static_assert(civ6_xp2_abi::offsets::kHashParamCityDest == civ6_xp2_abi::MakeHash("PARAM_CITY_DEST"));
+static_assert(civ6_xp2_abi::offsets::kHashParamBuildingSrc == civ6_xp2_abi::MakeHash("PARAM_BUILDING_SRC"));
+static_assert(civ6_xp2_abi::offsets::kHashParamBuildingDest == civ6_xp2_abi::MakeHash("PARAM_BUILDING_DEST"));
+static_assert(civ6_xp2_abi::offsets::kHashParamGreatWorkIndex == civ6_xp2_abi::MakeHash("PARAM_GREAT_WORK_INDEX"));
+static_assert(civ6_xp2_abi::offsets::kHashParamSlot == civ6_xp2_abi::MakeHash("PARAM_SLOT"));
+static_assert(civ6_xp2_abi::offsets::kHashParamWmdType == civ6_xp2_abi::MakeHash("PARAM_WMD_TYPE"));
+static_assert(civ6_xp2_abi::offsets::kHashParamWmd0Type == civ6_xp2_abi::MakeHash("PARAM_WMD0_TYPE"));
+static_assert(civ6_xp2_abi::offsets::kHashGwObjArtifact == civ6_xp2_abi::MakeHash("GREATWORKOBJECT_ARTIFACT"));
+static_assert(civ6_xp2_abi::offsets::kHashGwObjHero == civ6_xp2_abi::MakeHash("GREATWORKOBJECT_HERO"));
+static_assert(civ6_xp2_abi::offsets::kHashParamInsertMode == civ6_xp2_abi::MakeHash("PARAM_INSERT_MODE"));
+static_assert(civ6_xp2_abi::offsets::kHashValExclusive == civ6_xp2_abi::MakeHash("VALUE_EXCLUSIVE"));
+static_assert(civ6_xp2_abi::offsets::kHashValPrepend == civ6_xp2_abi::MakeHash("VALUE_PREPEND"));
+static_assert(civ6_xp2_abi::offsets::kHashValAppend == civ6_xp2_abi::MakeHash("VALUE_APPEND"));
+static_assert(civ6_xp2_abi::offsets::kHashValInsertAt == civ6_xp2_abi::MakeHash("VALUE_INSERT_AT"));
+static_assert(civ6_xp2_abi::offsets::kHashValPopFront == civ6_xp2_abi::MakeHash("VALUE_POP_FRONT"));
+static_assert(civ6_xp2_abi::offsets::kHashValPopBack == civ6_xp2_abi::MakeHash("VALUE_POP_BACK"));
+static_assert(civ6_xp2_abi::offsets::kHashValRemoveAt == civ6_xp2_abi::MakeHash("VALUE_REMOVE_AT"));
+static_assert(civ6_xp2_abi::offsets::kHashValReplaceAt == civ6_xp2_abi::MakeHash("VALUE_REPLACE_AT"));
+static_assert(civ6_xp2_abi::offsets::kHashValSwap == civ6_xp2_abi::MakeHash("VALUE_SWAP"));
+static_assert(civ6_xp2_abi::offsets::kHashValMoveTo == civ6_xp2_abi::MakeHash("VALUE_MOVE_TO"));
+static_assert(civ6_xp2_abi::offsets::kHashValClear == civ6_xp2_abi::MakeHash("VALUE_CLEAR"));
+
+// Verify single-source-of-truth offset aliases between GameCoreXP2Offsets.h and GameCoreXP2Abi.h.
+static_assert(civ6_xp2_abi::offsets::kOffGameCurrentTurn == civ6_xp2_abi::game::kCurrentTurn);
+static_assert(civ6_xp2_abi::offsets::kOffMapWidth == civ6_xp2_abi::map::kWidth);
+static_assert(civ6_xp2_abi::offsets::kOffMapHeight == civ6_xp2_abi::map::kHeight);
+static_assert(civ6_xp2_abi::offsets::kOffMapPlotsData == civ6_xp2_abi::map::kPlotsData);
+static_assert(civ6_xp2_abi::offsets::kPlotStride == civ6_xp2_abi::plot::kStride);
+static_assert(civ6_xp2_abi::offsets::kOffPlotX == civ6_xp2_abi::plot::kX);
+static_assert(civ6_xp2_abi::offsets::kOffPlotY == civ6_xp2_abi::plot::kY);
+static_assert(civ6_xp2_abi::offsets::kOffCityAttrCityId == civ6_xp2_abi::city_attr::kCityId);
+static_assert(civ6_xp2_abi::offsets::kOffCityAttrOwner == civ6_xp2_abi::city_attr::kOwner);
+static_assert(civ6_xp2_abi::offsets::kOffPlayerId == civ6_xp2_abi::player::kId);
+static_assert(civ6_xp2_abi::offsets::kOffUnitMilitaryForm == civ6_xp2_abi::unit::kFormation);
+static_assert(civ6_xp2_abi::offsets::kOffDistrictType == civ6_xp2_abi::district::kType);
+static_assert(civ6_xp2_abi::offsets::kOffCityBuildings == civ6_xp2_abi::city::kBuildings);
+static_assert(civ6_xp2_abi::offsets::kOffCityGreatWorks == civ6_xp2_abi::city::kBuildings);
+static_assert(civ6_xp2_abi::offsets::kOffCityPower == civ6_xp2_abi::city::kPower);
+static_assert(civ6_xp2_abi::offsets::kOffResVotes == civ6_xp2_abi::congress::kResVotes);
+static_assert(civ6_xp2_abi::offsets::kOffLowlandProtected == civ6_xp2_abi::lowland::kProtected);
+static_assert(civ6_xp2_abi::offsets::kComponentTypeCity == civ6_xp2_abi::kComponentTypeCity);
+
+// Spot-check promoted RVA constants in civ6_xp2_abi::rva.
+static_assert(civ6_xp2_abi::rva::kGameInstanceEdit == 0x951580u);
+static_assert(civ6_xp2_abi::rva::kGlobalsEditMap == 0x044D40u);
+static_assert(civ6_xp2_abi::rva::kVtblFAutoVarCityPower == 0x9CA228u);
+static_assert(civ6_xp2_abi::rva::kVtblResTargetBase == 0x9F6A00u);
+static_assert(civ6_xp2_abi::rva::kVtblResPlayerTarget == 0x9F78B0u);
+static_assert(civ6_xp2_abi::rva::kGuidPlayerSubject == 0xA9A628u);
+static_assert(civ6_xp2_abi::rva::kGlobalParamsPtr == 0xB8AA70u);
+
 int Check(bool cond, const char* msg) {
     if (!cond) {
         std::fprintf(stderr, "FAIL: %s\n", msg);
@@ -156,8 +213,8 @@ int main() {
     int failures = 0;
 
     // 1. Metadata & defaults
-    failures += Check(std::strcmp(civ6_xp2_abi::kTargetBuildVersion, "1.0.12.74") == 0,
-                      "kTargetBuildVersion == 1.0.12.74");
+    failures += Check(std::strcmp(civ6_xp2_abi::kTestedBuildVersion, "1.0.12.74") == 0,
+                      "kTestedBuildVersion == 1.0.12.74");
     civ6_xp2_abi::ComponentID cid{};
     failures += Check(cid.playerId == -1 && cid.componentType == 0u && cid.id == -1,
                       "ComponentID default values");
