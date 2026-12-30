@@ -24,6 +24,7 @@ namespace civ6_xp2_abi::rva {
 // --- Core Singletons, Rules, Memory & Operations ---
 inline constexpr std::uintptr_t kReqPlayerIsHumanTest        = 0x808D00; // int32_t (GameEffects::Requirements::PlayerIsHuman*) -> 0=Met(Human), 1=NotMet(AI)
 inline constexpr std::uintptr_t kGameInstanceEdit            = 0x951580; // GameCore::Game::Instance* ()
+inline constexpr std::uintptr_t kGameProcessorEndTurn        = 0x049900; // void () GameCore::Game::Processor::EndTurn [static]
 inline constexpr std::uintptr_t kMessagesProcess             = 0x0372F0; // void () GameCore::Messages::Manager::ProcessMessages
 inline constexpr std::uintptr_t kGlobalsEditMap              = 0x044D40; // Map::Instance* ()
 inline constexpr std::uintptr_t kGlobalsEditPlayer           = 0x044F00; // Player::Instance* (int32_t playerId)
@@ -645,7 +646,7 @@ inline constexpr std::uintptr_t kUnitCmdCondemnMake          = 0x656A40; // Unit
 inline constexpr std::uintptr_t kUnitCmdPlunderTradeMake     = 0x661BD0; // UnitCmdReq* (UnitCmdReq*)
 inline constexpr std::uintptr_t kUnitCmdDeleteMake           = 0x656EE0; // UnitCmdReq* (UnitCmdReq*)
 inline constexpr std::uintptr_t kUnitOpSpyTravelMake         = 0x67AE40; // bool (const PlotCoord*, UnitOpReq*)
-inline constexpr std::uintptr_t kUnitGetArchState            = 0x72A960; // void* (Unit::Archaeology*) -> state (+0x10/+0x14 idx, +0x19 = isExtracting)
+inline constexpr std::uintptr_t kUnitGetArchState            = kFAutoVarEdit; // 0x72A960 (COMDAT alias of FAutoVariable::edit) -> Unit::Archaeology state (+0x10/+0x14 idx, +0x19 = isChoosing)
 inline constexpr std::uintptr_t kFormMovementTestMoveTo2     = 0x1AAEA0; // int32_t (const Formation*, const PlotCoord*, uint32_t flags) -> 1 = reachable this turn
 inline constexpr std::uintptr_t kCombatTestAttackInto        = 0x161B40; // bool (const Unit::Instance*, const PlotCoord*)
 inline constexpr std::uintptr_t kUnitCmdEnterFormMake        = 0x659EB0; // bool (int32_t playerId, uint32_t targetUnitId, Unit::Commands::Request*)

@@ -615,6 +615,7 @@ def _parse_rvas_header_impl(
     func_rvas: List[Tuple[str, int]],
     vtbl_rvas: List[Tuple[str, int]],
     data_rvas: List[Tuple[str, int]],
+    known_vals: Dict[str, int],
 ) -> None:
     resolved = path.resolve()
     if resolved in visited or not resolved.is_file():
@@ -633,17 +634,24 @@ def _parse_rvas_header_impl(
                 for base in (resolved.parent, abi_include_dir):
                     cand = base / inc_rel
                     if cand.is_file():
-                        _parse_rvas_header_impl(cand, visited, func_rvas, vtbl_rvas, data_rvas)
+                        _parse_rvas_header_impl(cand, visited, func_rvas, vtbl_rvas, data_rvas, known_vals)
                         break
             continue
 
         m = re.match(
-            r"^(?:inline\s+|static\s+)?constexpr\s+(?:std::)?uintptr_t\s+(k[A-Za-z0-9_]+)\s*=\s*(0x[0-9a-fA-F]+)[uUlL]*\s*;",
+            r"^(?:inline\s+|static\s+)?constexpr\s+(?:std::)?uintptr_t\s+(k[A-Za-z0-9_]+)\s*=\s*(0x[0-9a-fA-F]+|k[A-Za-z0-9_]+)[uUlL]*\s*;",
             line,
         )
         if not m:
             continue
-        name, val = m.group(1), int(m.group(2), 16)
+        name, rhs = m.group(1), m.group(2)
+        if rhs.startswith(("0x", "0X")):
+            val = int(rhs, 16)
+        elif rhs in known_vals:
+            val = known_vals[rhs]
+        else:
+            continue
+        known_vals[name] = val
         if name.startswith("kVtbl"):
             vtbl_rvas.append((name, val))
             continue
@@ -668,7 +676,8 @@ def parse_rvas_header(
     func_rvas: List[Tuple[str, int]] = []
     vtbl_rvas: List[Tuple[str, int]] = []
     data_rvas: List[Tuple[str, int]] = []
-    _parse_rvas_header_impl(path, set(), func_rvas, vtbl_rvas, data_rvas)
+    known_vals: Dict[str, int] = {}
+    _parse_rvas_header_impl(path, set(), func_rvas, vtbl_rvas, data_rvas, known_vals)
     return func_rvas, vtbl_rvas, data_rvas
 
 
@@ -1074,6 +1083,145 @@ def check_rvas_header(
     return errors, len(func_rvas), len(vtbl_rvas), len(data_rvas)
 
 
+def parse_rva_detours_file(
+    cpp_path: pathlib.Path,
+    rva_by_name: Dict[str, int],
+) -> List[Tuple[str, int, CppTypedef]]:
+    """Extract (rva_name, rva, CppTypedef) for detours hooked directly via rva::k* constants.
+
+    Supports both:
+      - RulesSession-style hook table rows: `{rva::kFoo, reinterpret_cast<void*>(&DetourFoo), ...}`
+      - Single-hook plugin style: `static constexpr uintptr_t kLocal = ...::rva::kFoo;` paired
+        with `InstallHook(..., &DetourFoo, ...)` where `DetourFoo` is defined in the same TU.
+    """
+    text = _strip_cpp_comments(cpp_path.read_text(encoding="utf-8"))
+
+    # Parse local RVA aliases: `constexpr uintptr_t kLocal = ...::kTarget;` or `= 0x...;`
+    local_rvas: Dict[str, Tuple[str, int]] = {}
+    for m in re.finditer(
+        r"\bconstexpr\s+(?:std::)?uintptr_t\s+(k[A-Za-z0-9_]+)\s*=\s*(?:[A-Za-z0-9_:]*::)?(k[A-Za-z0-9_]+|0x[0-9a-fA-F]+)[uUlL]*\s*;",
+        text,
+    ):
+        lname, rhs = m.group(1), m.group(2)
+        if rhs.startswith(("0x", "0X")):
+            local_rvas[lname] = (lname, int(rhs, 16))
+        elif rhs in rva_by_name:
+            local_rvas[lname] = (rhs, rva_by_name[rhs])
+
+    # Parse Detour* function definitions in the TU
+    detours: Dict[str, CppTypedef] = {}
+    for m in re.finditer(
+        r"(?:^|\n)\s*(?:static\s+)?([A-Za-z0-9_\s\*]+?)\s+(?:__cdecl|__fastcall|__stdcall|CIV6_XP2_ABI_CALL)\s+(Detour[A-Za-z0-9_]+)\s*\(([^)]*)\)\s*\{",
+        text,
+        flags=re.S,
+    ):
+        ret_t = " ".join(m.group(1).split())
+        dname = m.group(2)
+        params = _split_cpp_params(" ".join(m.group(3).split()))
+        detours[dname] = CppTypedef(name=dname, ret_type=ret_t, params=params)
+
+    results: List[Tuple[str, int, CppTypedef]] = []
+    seen = set()
+
+    # Pattern 1: HookDesc rows `{rva::kName, reinterpret_cast<void*>(&DetourName), ...}`
+    for m in re.finditer(
+        r"\{\s*(?:[A-Za-z0-9_:]*::)?rva::(k[A-Za-z0-9_]+)\s*,\s*reinterpret_cast<void\s*\*>\(\s*&\s*(Detour[A-Za-z0-9_]+)\s*\)",
+        text,
+    ):
+        rname, dname = m.group(1), m.group(2)
+        if dname in detours and (rname, dname) not in seen:
+            seen.add((rname, dname))
+            results.append((rname, rva_by_name.get(rname, -1), detours[dname]))
+
+    # Pattern 2: InstallHook(target, ...&DetourName...) with a single local RVA target in the TU
+    for body in _extract_balanced_calls(text, r"InstallHook"):
+        md = re.search(r"&\s*(Detour[A-Za-z0-9_]+)\b", body)
+        if not md:
+            continue
+        dname = md.group(1)
+        if dname not in detours:
+            continue
+        # Look for an rva::k* or local kRva* referenced in the call or in `base + kLocal` in the TU
+        mr = re.search(r"\brva::(k[A-Za-z0-9_]+)\b", body)
+        if mr:
+            rname = mr.group(1)
+            if (rname, dname) not in seen:
+                seen.add((rname, dname))
+                results.append((rname, rva_by_name.get(rname, -1), detours[dname]))
+            continue
+        # Check `info.base + kLocal` or `gcBase + kLocal` earlier in the TU
+        matched_local = None
+        for ml in re.finditer(r"\+\s*(k[A-Za-z0-9_]+)\b", text):
+            cand = ml.group(1)
+            if cand in local_rvas:
+                matched_local = local_rvas[cand]
+                break
+        if matched_local is not None:
+            rname, rval = matched_local
+            if (rname, dname) not in seen:
+                seen.add((rname, dname))
+                results.append((rname, rval, detours[dname]))
+
+    return results
+
+
+def check_rva_detours(
+    symdb: SymDb,
+    detour_files: Sequence[pathlib.Path],
+    rva_by_name: Dict[str, int],
+) -> Tuple[List[str], int, int]:
+    errors: List[str] = []
+    total_hooks = 0
+    checked_sigs = 0
+
+    for cpp in detour_files:
+        hooks = parse_rva_detours_file(cpp, rva_by_name)
+        if not hooks:
+            errors.append(f"[RvaDetours] {cpp.name}: parsed 0 detour hooks")
+            continue
+        for rname, rva, td in hooks:
+            total_hooks += 1
+            if rva < 0:
+                errors.append(f"[RvaDetours] {cpp.name}: unknown RVA symbol {rname} for {td.name}")
+                continue
+            funcs = symdb.functions_at(rva)
+            if not funcs:
+                errors.append(f"[RvaDetours] {cpp.name}: {rname} (0x{rva:x}) is not a function in symdb")
+                continue
+            mangled_funcs = [f for f in funcs if f.mangled]
+            if not mangled_funcs:
+                continue
+            parsed_sigs: List[Tuple[SymEntry, MsvcSignature]] = []
+            for f in mangled_funcs:
+                try:
+                    sig = parse_msvc_mangled(f.mangled)
+                except MsvcMangleParseError as exc:
+                    errors.append(
+                        f"[RvaDetours] {cpp.name}: failed to parse MSVC mangled symbol for {rname} (0x{rva:x}): {exc}"
+                    )
+                    continue
+                if sig is not None:
+                    parsed_sigs.append((f, sig))
+            if not parsed_sigs:
+                continue
+            checked_sigs += 1
+            cpp_argc = len(td.params)
+            cpp_floats = td.param_is_float()
+            best_err: Optional[str] = None
+            matched_any = False
+            for sym_entry, sig in parsed_sigs:
+                err = _compare_typedef_to_sig(cpp.name, rname, rva, td, cpp_argc, cpp_floats, sym_entry, sig)
+                if err is None:
+                    matched_any = True
+                    break
+                if best_err is None:
+                    best_err = err
+            if not matched_any and best_err is not None:
+                errors.append(best_err.replace("[ModuleDetours]", "[RvaDetours]"))
+
+    return errors, total_hooks, checked_sigs
+
+
 # ---------------------------------------------------------------------------
 # Built-in self-tests (100% synthetic clean-room fixtures)
 # ---------------------------------------------------------------------------
@@ -1340,7 +1488,60 @@ def run_self_tests() -> int:
             print(f"SELF-TEST FAIL: OOB data RVA returned {rc10}, expected 1", file=sys.stderr)
             return 1
 
-    print("check_symdb_contracts.py self-tests PASSED (11/11 cases: baseline + wrappers + 9 negative contract checks)")
+        # Test 11: RVA symbolic alias + valid & invalid --rva-detours files (table & single-hook plugin).
+        alias_rvas = tmp / "Rvas_alias.h"
+        alias_rvas.write_text(
+            "inline constexpr std::uintptr_t kGetBuildCost = 0x10000;\n"
+            "inline constexpr std::uintptr_t kGetBuildCostAlias = kGetBuildCost;\n"
+            "inline constexpr std::uintptr_t kDoTurn = 0x10100;\n",
+            encoding="utf-8",
+        )
+        afns2, _, _ = parse_rvas_header(alias_rvas)
+        if len(afns2) != 3:
+            print(f"SELF-TEST FAIL: symbolic alias RVA header parsed {len(afns2)}, expected 3", file=sys.stderr)
+            return 1
+
+        good_detour_cpp = tmp / "GoodRulesDetours.cpp"
+        good_detour_cpp.write_text(
+            "void __cdecl DetourDoTurn(void* self, bool f) {}\n"
+            "int32_t __cdecl DetourGetBuildCost(void* q, int32_t a, int32_t b, int32_t c) { return 0; }\n"
+            "const HookDesc hooks[] = {\n"
+            "    {rva::kDoTurn, reinterpret_cast<void*>(&DetourDoTurn)},\n"
+            "    {rva::kGetBuildCostAlias, reinterpret_cast<void*>(&DetourGetBuildCost)},\n"
+            "};\n",
+            encoding="utf-8",
+        )
+        rc11 = run_checks(
+            symdb_path=symdb_path,
+            rvas_header=alias_rvas,
+            rva_detours=[good_detour_cpp],
+            quiet=True,
+        )
+        if rc11 != 0:
+            print(f"SELF-TEST FAIL: valid --rva-detours returned {rc11}, expected 0", file=sys.stderr)
+            return 1
+
+        bad_detour_cpp = tmp / "BadPluginDetour.cpp"
+        bad_detour_cpp.write_text(
+            "static constexpr uintptr_t kRvaTarget = civ6::rules::rva::kDoTurn;\n"
+            "static void __fastcall Detour_DoTurn(void* self) {}\n"
+            "void init() {\n"
+            "    uint8_t* targetPtr = reinterpret_cast<uint8_t*>(info.base + kRvaTarget);\n"
+            "    api->InstallHook(targetPtr, reinterpret_cast<void*>(&Detour_DoTurn), &orig);\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        rc12 = run_checks(
+            symdb_path=symdb_path,
+            rvas_header=alias_rvas,
+            rva_detours=[bad_detour_cpp],
+            quiet=True,
+        )
+        if rc12 != 1:
+            print(f"SELF-TEST FAIL: mismatched plugin detour returned {rc12}, expected 1", file=sys.stderr)
+            return 1
+
+    print("check_symdb_contracts.py self-tests PASSED (13/13 cases: baseline + wrappers + rva-detours + negative contract checks)")
     return 0
 
 
@@ -1354,6 +1555,7 @@ def run_checks(
     profiler_targets: Optional[pathlib.Path] = None,
     modules_dir: Optional[pathlib.Path] = None,
     rvas_header: Optional[pathlib.Path] = None,
+    rva_detours: Optional[Sequence[pathlib.Path]] = None,
     verbose: bool = False,
     quiet: bool = False,
 ) -> int:
@@ -1362,6 +1564,7 @@ def run_checks(
     all_notes: List[str] = []
     summary_parts: List[str] = []
     prologues_by_id: Dict[str, Tuple[str, int]] = {}
+    rva_by_name: Dict[str, int] = {}
 
     if gamecore_targets is not None:
         errs, notes, prologues_by_id = check_gamecore_targets(symdb, gamecore_targets)
@@ -1383,9 +1586,19 @@ def run_checks(
             summary_parts.append(f"ModuleDetours={hook_cnt} (mangled_checked={sig_cnt})")
 
     if rvas_header is not None:
+        func_rvas, _, _ = parse_rvas_header(rvas_header)
+        rva_by_name = {name: val for name, val in func_rvas}
         errs, fn_cnt, vtbl_cnt, data_cnt = check_rvas_header(symdb, rvas_header)
         all_errors.extend(errs)
         summary_parts.append(f"RvasHeader={fn_cnt} funcs + {vtbl_cnt} vtables + {data_cnt} data")
+
+    if rva_detours:
+        if not rva_by_name:
+            all_errors.append("[RvaDetours] --rva-detours requires --rvas-header to map rva::k* symbols to RVAs")
+        else:
+            errs, hook_cnt, sig_cnt = check_rva_detours(symdb, rva_detours, rva_by_name)
+            all_errors.extend(errs)
+            summary_parts.append(f"RvaDetours={hook_cnt} (mangled_checked={sig_cnt})")
 
     if not quiet:
         if verbose:
@@ -1412,6 +1625,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--profiler-targets", type=pathlib.Path, help="Path to ProfilerTargets.h")
     parser.add_argument("--modules-dir", type=pathlib.Path, help="Directory of module .cpp files with detour typedefs")
     parser.add_argument("--rvas-header", type=pathlib.Path, help="Path to GameCoreXP2Rvas.h or downstream Rvas.h header")
+    parser.add_argument(
+        "--rva-detours",
+        type=pathlib.Path,
+        action="append",
+        help="Path to C++ source file(s) registering detours via rva::k* constants (may be repeated)",
+    )
     parser.add_argument("--run-self-tests", action="store_true", help="Run built-in unit tests and exit")
     parser.add_argument("-v", "--verbose", action="store_true", help="Print informational notes")
     args = parser.parse_args(argv)
@@ -1422,8 +1641,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.symdb is None:
         parser.error("--symdb is required unless --run-self-tests is specified")
 
-    if not any([args.gamecore_targets, args.profiler_targets, args.modules_dir, args.rvas_header]):
-        parser.error("at least one of --gamecore-targets, --profiler-targets, --modules-dir, or --rvas-header is required")
+    if not any([args.gamecore_targets, args.profiler_targets, args.modules_dir, args.rvas_header, args.rva_detours]):
+        parser.error(
+            "at least one of --gamecore-targets, --profiler-targets, --modules-dir, --rvas-header, or --rva-detours is required"
+        )
 
     return run_checks(
         symdb_path=args.symdb,
@@ -1431,6 +1652,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         profiler_targets=args.profiler_targets,
         modules_dir=args.modules_dir,
         rvas_header=args.rvas_header,
+        rva_detours=args.rva_detours,
         verbose=args.verbose,
     )
 

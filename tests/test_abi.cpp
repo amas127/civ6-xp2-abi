@@ -69,6 +69,70 @@ static_assert(offsetof(civ6_xp2_abi::DefCollectionRaw, idxCap) == 0x10u);
 static_assert(offsetof(civ6_xp2_abi::DefCollectionRaw, hashBegin) == 0x18u);
 static_assert(offsetof(civ6_xp2_abi::DefCollectionRaw, hashEnd) == 0x20u);
 
+static_assert(std::is_trivially_copyable_v<civ6_xp2_abi::PlayerCityId>);
+static_assert(std::is_standard_layout_v<civ6_xp2_abi::PlayerCityId>);
+static_assert(std::is_trivially_destructible_v<civ6_xp2_abi::PlayerCityId>);
+static_assert(sizeof(civ6_xp2_abi::PlayerCityId) == 8u);
+static_assert(offsetof(civ6_xp2_abi::PlayerCityId, playerId) == 0x00u);
+static_assert(offsetof(civ6_xp2_abi::PlayerCityId, pad) == 0x02u);
+static_assert(offsetof(civ6_xp2_abi::PlayerCityId, cityId) == 0x04u);
+
+static_assert(std::is_trivially_copyable_v<civ6_xp2_abi::TypedVariant>);
+static_assert(std::is_standard_layout_v<civ6_xp2_abi::TypedVariant>);
+static_assert(std::is_trivially_destructible_v<civ6_xp2_abi::TypedVariant>);
+static_assert(sizeof(civ6_xp2_abi::TypedVariant) == 24u);
+static_assert(offsetof(civ6_xp2_abi::TypedVariant, type) == 0x00u);
+static_assert(offsetof(civ6_xp2_abi::TypedVariant, pad) == 0x04u);
+static_assert(offsetof(civ6_xp2_abi::TypedVariant, val) == 0x08u);
+static_assert(offsetof(civ6_xp2_abi::TypedVariant, flags) == 0x10u);
+static_assert(civ6_xp2_abi::kTypedVariantTypeInt32 == 2u);
+static_assert(civ6_xp2_abi::kTypedVariantTypeUInt32 == 3u);
+static_assert(civ6_xp2_abi::kTypedVariantNullBit == 29u);
+static_assert(civ6_xp2_abi::kTypedVariantFlagsNullMask == 0x20000000u);
+
+static_assert(std::is_trivially_copyable_v<civ6_xp2_abi::TrackedValue>);
+static_assert(std::is_standard_layout_v<civ6_xp2_abi::TrackedValue>);
+static_assert(std::is_trivially_destructible_v<civ6_xp2_abi::TrackedValue>);
+static_assert(sizeof(civ6_xp2_abi::TrackedValue) == 20u);
+static_assert(offsetof(civ6_xp2_abi::TrackedValue, hasMin) == 0x00u);
+static_assert(offsetof(civ6_xp2_abi::TrackedValue, minFp) == 0x04u);
+static_assert(offsetof(civ6_xp2_abi::TrackedValue, hasMax) == 0x08u);
+static_assert(offsetof(civ6_xp2_abi::TrackedValue, maxFp) == 0x0Cu);
+static_assert(offsetof(civ6_xp2_abi::TrackedValue, valFp) == 0x10u);
+
+static_assert(std::is_trivially_copyable_v<civ6_xp2_abi::MsvcRefCountBaseHeader>);
+static_assert(std::is_standard_layout_v<civ6_xp2_abi::MsvcRefCountBaseHeader>);
+static_assert(std::is_trivially_destructible_v<civ6_xp2_abi::MsvcRefCountBaseHeader>);
+static_assert(sizeof(civ6_xp2_abi::MsvcRefCountBaseHeader) == 16u);
+static_assert(offsetof(civ6_xp2_abi::MsvcRefCountBaseHeader, vtable) == 0x00u);
+static_assert(offsetof(civ6_xp2_abi::MsvcRefCountBaseHeader, uses) == 0x08u);
+static_assert(offsetof(civ6_xp2_abi::MsvcRefCountBaseHeader, weaks) == 0x0Cu);
+static_assert(civ6_xp2_abi::kRefCountVtblDestroySlot == 0u);
+static_assert(civ6_xp2_abi::kRefCountVtblDeleteThisSlot == 1u);
+
+static_assert(std::is_trivially_copyable_v<civ6_xp2_abi::VisibilityLayerRaw>);
+static_assert(std::is_standard_layout_v<civ6_xp2_abi::VisibilityLayerRaw>);
+static_assert(std::is_trivially_destructible_v<civ6_xp2_abi::VisibilityLayerRaw>);
+static_assert(sizeof(civ6_xp2_abi::VisibilityLayerRaw) == 24u);
+static_assert(offsetof(civ6_xp2_abi::VisibilityLayerRaw, count) == 0x08u);
+static_assert(offsetof(civ6_xp2_abi::VisibilityLayerRaw, vals) == 0x10u);
+static_assert(civ6_xp2_abi::visibility_layer::kCount == 0x008u);
+static_assert(civ6_xp2_abi::visibility_layer::kVals == 0x010u);
+
+// Verify portable calling convention macro compiles cleanly in function pointer typedefs.
+using TestAbiFn = int32_t (CIV6_XP2_ABI_CALL*)(const void*);
+static_assert(sizeof(TestAbiFn) == 8u);
+
+// Engine-wide constants.
+static_assert(civ6_xp2_abi::kMaxPlayers == 64u);
+static_assert(civ6_xp2_abi::kMaxNormalPlayers == 62);
+static_assert(civ6_xp2_abi::kFreeCityPlayerId == 62);
+static_assert(civ6_xp2_abi::kBarbarianPlayerId == 63);
+static_assert(civ6_xp2_abi::kFixedPointShift == 8);
+static_assert(civ6_xp2_abi::kFixedPointScale == 256.0f);
+static_assert(civ6_xp2_abi::kBuildQueueCapacity == 8);
+static_assert(civ6_xp2_abi::kMaxDiploVisLevel == 4);
+
 // Offset consistency invariants.
 static_assert(civ6_xp2_abi::game::kCurrentTurn == 0x0C0u);
 static_assert(civ6_xp2_abi::map::kWidth == 0x028u);
@@ -170,6 +234,112 @@ static_assert(civ6_xp2_abi::offsets::kHashValSwap == civ6_xp2_abi::MakeHash("VAL
 static_assert(civ6_xp2_abi::offsets::kHashValMoveTo == civ6_xp2_abi::MakeHash("VALUE_MOVE_TO"));
 static_assert(civ6_xp2_abi::offsets::kHashValClear == civ6_xp2_abi::MakeHash("VALUE_CLEAR"));
 
+// Verify promoted Deal, Result, Command, Defense & Diplomacy hashes.
+static_assert(civ6_xp2_abi::offsets::kHashDealItemGold == 0x05EB0DF7u);
+static_assert(civ6_xp2_abi::offsets::kHashDealItemResources == 0xC03F9783u);
+static_assert(civ6_xp2_abi::offsets::kHashDealItemCities == 0xD384EEB7u);
+static_assert(civ6_xp2_abi::offsets::kHashDealItemAgreements == 0x8BBF84CCu);
+static_assert(civ6_xp2_abi::offsets::kHashDealItemCaptive == 0x9CADB110u);
+static_assert(civ6_xp2_abi::offsets::kHashDealItemGreatWork == 0x7B595C2Du);
+static_assert(civ6_xp2_abi::offsets::kHashDealItemFavor == 0x89431D84u);
+static_assert(civ6_xp2_abi::offsets::kHashDealAgreeOpenBorders == 0xF18DFD9Au);
+static_assert(civ6_xp2_abi::offsets::kHashDealAgreeAlliance == 0x6932036Bu);
+static_assert(civ6_xp2_abi::offsets::kHashDealAgreePeace == 0x209AFA81u);
+static_assert(civ6_xp2_abi::offsets::kHashDealAgreeJointWar == 0x236DDA8Au);
+static_assert(civ6_xp2_abi::offsets::kHashDealAgreeThirdWar == 0xB4F62DA2u);
+static_assert(civ6_xp2_abi::offsets::kHashParamWarType == 0xC9F3BFE3u);
+static_assert(civ6_xp2_abi::offsets::kHashResKeyPlots == 0x7341AB55u);
+static_assert(civ6_xp2_abi::offsets::kHashCmdManageCitizen == 0x2B759233u);
+static_assert(civ6_xp2_abi::offsets::kHashDefenseGarrison == 0x5E97D629u);
+static_assert(civ6_xp2_abi::offsets::kHashDefenseOuter == 0x6DA56A3Du);
+static_assert(civ6_xp2_abi::offsets::kHashStmtWarnTroops == 0xFD477C47u);
+static_assert(civ6_xp2_abi::offsets::kHashStmtWarnSettle == 0xBDC2FDABu);
+static_assert(civ6_xp2_abi::offsets::kHashStmtWarnConvert == 0x7E1DC89Cu);
+static_assert(civ6_xp2_abi::offsets::kHashStmtWarnSpy == 0x20592D83u);
+static_assert(civ6_xp2_abi::offsets::kHashStmtWarnArtifacts == 0x9BA93CC2u);
+static_assert(civ6_xp2_abi::offsets::kHashPromiseBorderTroops == 0x9C55A0D8u);
+static_assert(civ6_xp2_abi::offsets::kHashPromiseDontSettle == 0xFADF5055u);
+static_assert(civ6_xp2_abi::offsets::kHashPromiseDontConvert == 0xEF5EA8C1u);
+static_assert(civ6_xp2_abi::offsets::kHashPromiseDontSpy == 0xC298A89Cu);
+static_assert(civ6_xp2_abi::offsets::kHashPromiseDontDigArtifacts == 0x1347B09Fu);
+static_assert(civ6_xp2_abi::offsets::kHashActSetDelegation == 0xC08D3473u);
+static_assert(civ6_xp2_abi::offsets::kHashActSetEmbassy == 0xE7BAC8F1u);
+static_assert(civ6_xp2_abi::offsets::kHashActDeclareFriend == 0xC0B4A8BFu);
+static_assert(civ6_xp2_abi::offsets::kHashActRenewAlliance == 0x0F46727Fu);
+static_assert(civ6_xp2_abi::offsets::kHashActSetOpenBorders == 0xB4F9542Du);
+static_assert(civ6_xp2_abi::offsets::kHashActMakePromise == 0x7A5C1020u);
+
+// Verify newly promoted aliases, offsets, vtable slots, flags & engine enums.
+static_assert(civ6_xp2_abi::offsets::kOffCityBuildQueue == civ6_xp2_abi::city::kBuildQueue);
+static_assert(civ6_xp2_abi::offsets::kOffCityBuildQueue == civ6_xp2_abi::offsets::kOffCityBuildQueueAuto + 0x10u);
+static_assert(civ6_xp2_abi::offsets::kOffPlotVtblGetCityAttrs == civ6_xp2_abi::plot::kVtGetCityAttrs);
+static_assert(civ6_xp2_abi::offsets::kPlotVtblGetCityAttrsSlot == 6u);
+static_assert(civ6_xp2_abi::offsets::kOffListNodeValue == 0x000u);
+static_assert(civ6_xp2_abi::offsets::kOffListNodeNext == civ6_xp2_abi::player::kListNext);
+static_assert(civ6_xp2_abi::offsets::kOffTypesVecCount == offsetof(civ6_xp2_abi::TypesVecHeader, size));
+static_assert(civ6_xp2_abi::offsets::kResTargetPossStride == civ6_xp2_abi::congress::kTargetPossStride);
+static_assert(civ6_xp2_abi::offsets::kOffVisLayerCount == civ6_xp2_abi::visibility_layer::kCount);
+static_assert(civ6_xp2_abi::offsets::kOffVisLayerVals == civ6_xp2_abi::visibility_layer::kVals);
+static_assert(civ6_xp2_abi::offsets::kOffAiTacticalPlayer == 0x098u);
+static_assert(civ6_xp2_abi::offsets::kOffAiCityBuildCity == 0x090u);
+static_assert(civ6_xp2_abi::offsets::kOffAiCulturePlayer == 0x090u);
+static_assert(civ6_xp2_abi::offsets::kOffAiResearchPlayer == 0x098u);
+static_assert(civ6_xp2_abi::offsets::kOffAiGovPlayer == 0x098u);
+static_assert(civ6_xp2_abi::offsets::kOffAiGrandStratPlayer == 0x090u);
+static_assert(civ6_xp2_abi::offsets::kOffAiReligiousPlayer == 0x098u);
+static_assert(civ6_xp2_abi::offsets::kOffAiEconomicPlayer == 0x098u);
+static_assert(civ6_xp2_abi::offsets::kOffAiMilitaryPlayer == 0x090u);
+static_assert(civ6_xp2_abi::offsets::kOffReqSubject == 0x040u);
+static_assert(civ6_xp2_abi::offsets::kOffPlayerSubjectThunkAdj == 0x008u);
+static_assert(civ6_xp2_abi::offsets::kSubjectVtblGetInterfaceSlot == 2u);
+static_assert(civ6_xp2_abi::offsets::kSubjectHolderVtblGetPlayerSlot == 1u);
+static_assert(civ6_xp2_abi::offsets::kDealItemVtblDtorSlot == 0u);
+static_assert(civ6_xp2_abi::offsets::kDealItemVtblGetTypeSlot == 1u);
+static_assert(civ6_xp2_abi::offsets::kDealItemVtblGetSubTypeSlot == 2u);
+static_assert(civ6_xp2_abi::offsets::kDealItemVtblSetSubTypeSlot == 3u);
+static_assert(civ6_xp2_abi::offsets::kDealItemVtblGetAmountSlot == 6u);
+static_assert(civ6_xp2_abi::offsets::kDealItemVtblSetAmountSlot == 7u);
+static_assert(civ6_xp2_abi::offsets::kDealItemVtblGetMaxAmountSlot == 8u);
+static_assert(civ6_xp2_abi::offsets::kDealItemVtblGetValTypeSlot == 10u);
+static_assert(civ6_xp2_abi::offsets::kDealItemVtblSetValTypeSlot == 11u);
+static_assert(civ6_xp2_abi::offsets::kDealItemVtblIsMutualSlot == 15u);
+static_assert(civ6_xp2_abi::offsets::kDealItemVtblIsExpiredSlot == 16u);
+static_assert(civ6_xp2_abi::offsets::kDealItemVtblGetParamsSlot == 31u);
+static_assert(civ6_xp2_abi::offsets::kDealItemVtblEditParamsSlot == 32u);
+static_assert(civ6_xp2_abi::offsets::kVariantMapVtblFindSlot == 12u);
+static_assert(civ6_xp2_abi::offsets::kVariantMapVtblSetUInt32Slot == 37u);
+static_assert(civ6_xp2_abi::offsets::kVariantMapVtblSetInt32Slot == 38u);
+static_assert(civ6_xp2_abi::offsets::kResTargetVtblStride == 0x178u);
+static_assert(civ6_xp2_abi::offsets::kResTargetClassCount == 16u);
+static_assert(civ6_xp2_abi::offsets::kPlotFlagImpassable == 0x08u);
+static_assert(civ6_xp2_abi::offsets::kBldgDefFlag2RequiresPlacement == 0x10u);
+static_assert(civ6_xp2_abi::offsets::kUnitDefFlag2MustPurchase == 0x80u);
+static_assert(civ6_xp2_abi::offsets::kVotingRestrictNoUpvote == 0x01u);
+static_assert(civ6_xp2_abi::offsets::kVotingRestrictNoDownvote == 0x02u);
+static_assert(civ6_xp2_abi::offsets::kCongressRestrictionNone == 0xFFFFFFFFu);
+static_assert(civ6_xp2_abi::offsets::kBuildQueueNodeFlagRepair == 0x01u);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::DealProposalAction::Demanded) == 5);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::DealProposalAction::Closed) == 8);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::DealValidationResult::Valid) == 1);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::DealDirection::Outgoing) == 0);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::DealDirection::Incoming) == 1);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::DealCitySubType::Cede) == 1);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::BuildQueueOrderType::Project) == 3);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::BuildQueueInsertMode::ReplaceAt) == 11);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::PlayerOpReqMode::Append) == 2);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::AiCtrlPriority::Done) == -1);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::AiCtrlPriority::Activate) == 4);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::CityDestroyDirective::Refuse) == 4);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::EspionageResultType::SuccessUndetected) == 5);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::ArtifactType::HeroicRelic) == 5);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::ResourceAmountSource::Imported) == 1);
+static_assert(civ6_xp2_abi::offsets::kQuestStateActive == 1);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::YieldType::Gold) == 2);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::YieldType::Faith) == 5);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::MilitaryFormationType::ArmyOrArmada) == 2);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::RequirementResult::Met) == 0);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::RequirementResult::NotMet) == 1);
+
 // Verify single-source-of-truth offset aliases between GameCoreXP2Offsets.h and GameCoreXP2Abi.h.
 static_assert(civ6_xp2_abi::offsets::kOffGameCurrentTurn == civ6_xp2_abi::game::kCurrentTurn);
 static_assert(civ6_xp2_abi::offsets::kOffMapWidth == civ6_xp2_abi::map::kWidth);
@@ -192,10 +362,15 @@ static_assert(civ6_xp2_abi::offsets::kComponentTypeCity == civ6_xp2_abi::kCompon
 
 // Spot-check promoted RVA constants in civ6_xp2_abi::rva.
 static_assert(civ6_xp2_abi::rva::kGameInstanceEdit == 0x951580u);
+static_assert(civ6_xp2_abi::rva::kGameProcessorEndTurn == 0x049900u);
+static_assert(civ6_xp2_abi::rva::kUnitGetArchState == civ6_xp2_abi::rva::kFAutoVarEdit);
 static_assert(civ6_xp2_abi::rva::kGlobalsEditMap == 0x044D40u);
 static_assert(civ6_xp2_abi::rva::kVtblFAutoVarCityPower == 0x9CA228u);
 static_assert(civ6_xp2_abi::rva::kVtblResTargetBase == 0x9F6A00u);
 static_assert(civ6_xp2_abi::rva::kVtblResPlayerTarget == 0x9F78B0u);
+static_assert((civ6_xp2_abi::rva::kVtblResPlayerTarget - civ6_xp2_abi::rva::kVtblResTargetBase) ==
+              static_cast<std::uintptr_t>(civ6_xp2_abi::offsets::kResTargetTypePlayer) *
+                  civ6_xp2_abi::offsets::kResTargetVtblStride);
 static_assert(civ6_xp2_abi::rva::kGuidPlayerSubject == 0xA9A628u);
 static_assert(civ6_xp2_abi::rva::kGlobalParamsPtr == 0xB8AA70u);
 
@@ -220,6 +395,16 @@ int main() {
                       "ComponentID default values");
     civ6_xp2_abi::PlotCoord coord{};
     failures += Check(coord.x == -1 && coord.y == -1, "PlotCoord default values");
+    civ6_xp2_abi::PlayerCityId pcid{};
+    failures += Check(pcid.playerId == -1 && pcid.pad == 0 && pcid.cityId == -1, "PlayerCityId default values");
+    civ6_xp2_abi::TypedVariant tv{};
+    failures += Check(tv.type == 2u && tv.pad == 0u && tv.val == 0 && tv.flags == 0u, "TypedVariant default values");
+    civ6_xp2_abi::TrackedValue trk{};
+    failures += Check(trk.hasMin == 0u && trk.hasMax == 0u && trk.valFp == 0, "TrackedValue default values");
+    civ6_xp2_abi::MsvcRefCountBaseHeader rc{};
+    failures += Check(rc.vtable == nullptr && rc.uses == 0 && rc.weaks == 0, "MsvcRefCountBaseHeader default values");
+    civ6_xp2_abi::VisibilityLayerRaw vis{};
+    failures += Check(vis.count == 0u && vis.vals == nullptr, "VisibilityLayerRaw default values");
 
     // 2. Nullptr & standard vectors (runtime paths)
     const char* volatile nullPtr = nullptr;

@@ -10,12 +10,34 @@
 #include <cstddef>
 #include <cstdint>
 
+// Portable calling convention annotation for GameCore_XP2 MSVC x64 entry points.
+#ifndef CIV6_XP2_ABI_CALL
+#ifdef _WIN32
+#define CIV6_XP2_ABI_CALL __cdecl
+#else
+#define CIV6_XP2_ABI_CALL
+#endif
+#endif
+
 namespace civ6_xp2_abi {
 
 static_assert(sizeof(void*) == 8, "civ6_xp2_abi targets the 64-bit x86-64 GameCore_XP2 ABI");
 
 // Currently tested/verified GameCore_XP2 build version (multi-version target).
 inline constexpr const char* kTestedBuildVersion = "1.0.12.74";
+
+// ---------------------------------------------------------------------------
+// Engine-wide ABI limits & numeric scaling constants
+// ---------------------------------------------------------------------------
+
+inline constexpr std::size_t kMaxPlayers         = 64;      // fixed player slot capacity (0..63)
+inline constexpr int32_t     kMaxNormalPlayers   = 62;      // Major + Minor civ slots (0..61)
+inline constexpr int32_t     kFreeCityPlayerId   = 62;      // Free Cities player slot
+inline constexpr int32_t     kBarbarianPlayerId  = 63;      // Barbarians player slot
+inline constexpr int32_t     kFixedPointShift    = 8;       // FixedPointT<8> fractional bits
+inline constexpr float       kFixedPointScale    = 256.0f;  // FixedPointT<8> divisor (1 << 8)
+inline constexpr int32_t     kBuildQueueCapacity = 8;       // Utilities::Queue<BuildQueueNode, 8> capacity
+inline constexpr int32_t     kMaxDiploVisLevel   = 4;       // Diplomatic visibility levels [0..4]
 
 // ---------------------------------------------------------------------------
 // Verified numeric struct field offsets & layout constants (x64, tested on 1.0.12.74)
@@ -87,7 +109,7 @@ inline constexpr std::size_t kFormation = 0x4A8;  // int32_t military formation 
 }  // namespace unit
 
 namespace congress {
-inline constexpr std::size_t kMaxPlayers       = 64;     // fixed player slot capacity
+inline constexpr std::size_t kMaxPlayers       = civ6_xp2_abi::kMaxPlayers;  // fixed player slot capacity
 inline constexpr std::size_t kResChoices       = 0x004;  // int32_t[64] resolution option choices
 inline constexpr std::size_t kResVotes         = 0x104;  // int32_t[64] resolution vote counts
 inline constexpr std::size_t kResWinPlayer     = 0x204;  // int32_t winning player ID
@@ -110,6 +132,11 @@ inline constexpr std::size_t kFlooded   = 0x01A;  // uint8_t flooded flag
 inline constexpr std::size_t kSubmerged = 0x01B;  // uint8_t submerged flag
 inline constexpr std::size_t kProtected = 0x01C;  // uint8_t flood-barrier protected flag
 }  // namespace lowland
+
+namespace visibility_layer {
+inline constexpr std::size_t kCount = 0x008;  // uint32_t plot count in visibility layer
+inline constexpr std::size_t kVals  = 0x010;  // const int16_t* per-plot visibility counter array
+}  // namespace visibility_layer
 
 // ---------------------------------------------------------------------------
 // Shared POD ABI structs
@@ -177,5 +204,73 @@ static_assert(offsetof(DefCollectionRaw, idxEnd) == 0x08, "DefCollectionRaw::idx
 static_assert(offsetof(DefCollectionRaw, idxCap) == 0x10, "DefCollectionRaw::idxCap offset mismatch");
 static_assert(offsetof(DefCollectionRaw, hashBegin) == 0x18, "DefCollectionRaw::hashBegin offset mismatch");
 static_assert(offsetof(DefCollectionRaw, hashEnd) == 0x20, "DefCollectionRaw::hashEnd offset mismatch");
+
+struct PlayerCityId {
+    int16_t playerId = -1;  // +0x00
+    int16_t pad      = 0;   // +0x02
+    int32_t cityId   = -1;  // +0x04
+};
+static_assert(sizeof(PlayerCityId) == 8, "PlayerCityId must be 8 bytes");
+static_assert(offsetof(PlayerCityId, playerId) == 0x00, "PlayerCityId::playerId offset mismatch");
+static_assert(offsetof(PlayerCityId, pad) == 0x02, "PlayerCityId::pad offset mismatch");
+static_assert(offsetof(PlayerCityId, cityId) == 0x04, "PlayerCityId::cityId offset mismatch");
+
+inline constexpr uint32_t kTypedVariantTypeInt32     = 2u;
+inline constexpr uint32_t kTypedVariantTypeUInt32    = 3u;
+inline constexpr uint32_t kTypedVariantNullBit       = 29u;
+inline constexpr uint32_t kTypedVariantFlagsNullMask = (1u << kTypedVariantNullBit);
+
+struct TypedVariant {
+    uint32_t type  = kTypedVariantTypeInt32;  // +0x00 (2 = int32, 3 = uint32)
+    uint32_t pad   = 0u;                      // +0x04
+    int64_t  val   = 0;                       // +0x08 (low 32 bits for int32/uint32)
+    uint64_t flags = 0u;                      // +0x10 (upper uint32 at +0x14 bit 29 = isNull)
+};
+static_assert(sizeof(TypedVariant) == 24, "TypedVariant must be 24 bytes");
+static_assert(offsetof(TypedVariant, type) == 0x00, "TypedVariant::type offset mismatch");
+static_assert(offsetof(TypedVariant, pad) == 0x04, "TypedVariant::pad offset mismatch");
+static_assert(offsetof(TypedVariant, val) == 0x08, "TypedVariant::val offset mismatch");
+static_assert(offsetof(TypedVariant, flags) == 0x10, "TypedVariant::flags offset mismatch");
+
+struct TrackedValue {
+    uint8_t hasMin  = 0u;  // +0x00
+    uint8_t pad0[3] = {};  // +0x01
+    int32_t minFp   = 0;   // +0x04 (FixedPointT<8>)
+    uint8_t hasMax  = 0u;  // +0x08
+    uint8_t pad1[3] = {};  // +0x09
+    int32_t maxFp   = 0;   // +0x0C (FixedPointT<8>)
+    int32_t valFp   = 0;   // +0x10 (FixedPointT<8>)
+};
+static_assert(sizeof(TrackedValue) == 20, "TrackedValue must be 20 bytes");
+static_assert(offsetof(TrackedValue, hasMin) == 0x00, "TrackedValue::hasMin offset mismatch");
+static_assert(offsetof(TrackedValue, minFp) == 0x04, "TrackedValue::minFp offset mismatch");
+static_assert(offsetof(TrackedValue, hasMax) == 0x08, "TrackedValue::hasMax offset mismatch");
+static_assert(offsetof(TrackedValue, maxFp) == 0x0C, "TrackedValue::maxFp offset mismatch");
+static_assert(offsetof(TrackedValue, valFp) == 0x10, "TrackedValue::valFp offset mismatch");
+
+inline constexpr std::size_t kRefCountVtblDestroySlot    = 0;  // std::_Ref_count_base::_Destroy
+inline constexpr std::size_t kRefCountVtblDeleteThisSlot = 1;  // std::_Ref_count_base::_Delete_this
+
+struct MsvcRefCountBaseHeader {
+    void* const* vtable = nullptr;  // +0x00
+    int32_t      uses   = 0;        // +0x08 (_Uses)
+    int32_t      weaks  = 0;        // +0x0C (_Weaks)
+};
+static_assert(sizeof(MsvcRefCountBaseHeader) == 16, "MsvcRefCountBaseHeader must be 16 bytes");
+static_assert(offsetof(MsvcRefCountBaseHeader, vtable) == 0x00, "MsvcRefCountBaseHeader::vtable offset mismatch");
+static_assert(offsetof(MsvcRefCountBaseHeader, uses) == 0x08, "MsvcRefCountBaseHeader::uses offset mismatch");
+static_assert(offsetof(MsvcRefCountBaseHeader, weaks) == 0x0C, "MsvcRefCountBaseHeader::weaks offset mismatch");
+
+struct VisibilityLayerRaw {
+    uint8_t        pad0[8] = {};       // +0x00
+    uint32_t       count   = 0u;       // +0x08 (visibility_layer::kCount)
+    uint32_t       pad1    = 0u;       // +0x0C
+    const int16_t* vals    = nullptr;  // +0x10 (visibility_layer::kVals)
+};
+static_assert(sizeof(VisibilityLayerRaw) == 24, "VisibilityLayerRaw must be 24 bytes");
+static_assert(offsetof(VisibilityLayerRaw, count) == visibility_layer::kCount,
+              "VisibilityLayerRaw::count offset mismatch");
+static_assert(offsetof(VisibilityLayerRaw, vals) == visibility_layer::kVals,
+              "VisibilityLayerRaw::vals offset mismatch");
 
 }  // namespace civ6_xp2_abi

@@ -13,17 +13,67 @@
 //   - Pure C++17 constexpr header: zero Windows headers, zero STL, zero runtime logic,
 //     zero static destructors, zero machine-code bytes, zero function RVAs.
 
+#include "civ6_xp2_abi/CivHash.h"
 #include "civ6_xp2_abi/GameCoreXP2Abi.h"
 #include <cstddef>
 #include <cstdint>
 
 namespace civ6_xp2_abi::offsets {
 
+// --- Engine-Wide Limits, Numeric Scaling & Shared ABI Constants ---
+using civ6_xp2_abi::kMaxPlayers;
+using civ6_xp2_abi::kMaxNormalPlayers;
+using civ6_xp2_abi::kFreeCityPlayerId;
+using civ6_xp2_abi::kBarbarianPlayerId;
+using civ6_xp2_abi::kFixedPointShift;
+using civ6_xp2_abi::kFixedPointScale;
+using civ6_xp2_abi::kBuildQueueCapacity;
+using civ6_xp2_abi::kMaxDiploVisLevel;
+using civ6_xp2_abi::kTypedVariantTypeInt32;
+using civ6_xp2_abi::kTypedVariantTypeUInt32;
+using civ6_xp2_abi::kTypedVariantNullBit;
+using civ6_xp2_abi::kTypedVariantFlagsNullMask;
+using civ6_xp2_abi::kRefCountVtblDestroySlot;
+using civ6_xp2_abi::kRefCountVtblDeleteThisSlot;
+
 // --- Component Types ---
 using civ6_xp2_abi::kComponentTypeInvalid;
 using civ6_xp2_abi::kComponentTypeUnit;
 using civ6_xp2_abi::kComponentTypeCity;
 using civ6_xp2_abi::kComponentTypeDistrict;
+
+// --- Generic Container, Request & VariantMap Layouts ---
+inline constexpr std::size_t kOffListNodeValue              = 0x000; // T* element inside intrusive CivList node
+inline constexpr std::size_t kOffListNodeNext               = player::kListNext; // next* inside intrusive CivList node
+inline constexpr std::size_t kOffTypesVecCount              = 0x010; // uint32_t size inside TypesVecHeader (24 B)
+inline constexpr std::size_t kUnitOpReqSize                 = 0x040; // sizeof(Unit::Operations::Request) = 64 B
+inline constexpr std::size_t kCityOpReqSize                 = 0x040; // sizeof(City::Operations::Request) = 64 B
+inline constexpr std::size_t kOffOpReqOp                    = 0x000; // int32_t op/cmd id (init -1)
+inline constexpr std::size_t kOffOpReqSub                   = 0x004; // int32_t sub id (init -1)
+inline constexpr std::size_t kOffOpReqParamsPtr             = 0x008; // shared_ptr _Ptr
+inline constexpr std::size_t kOffOpReqParamsRep             = 0x010; // shared_ptr _Rep (MsvcRefCountBaseHeader*)
+inline constexpr std::size_t kOffCityOpReqInsertMode        = 0x020; // int32_t m_eInsertMode (default 3)
+inline constexpr std::size_t kOffCityOpReqInsertLoc         = 0x024; // int32_t m_iInsertLocation (default -1)
+inline constexpr std::size_t kOffCityOpReqSecondLoc         = 0x028; // int32_t m_iSecondLocation (default -1)
+inline constexpr std::size_t kVariantVecMapSize             = 0x100; // buffer size for Data::TypedVariantVectorMap (256 B)
+inline constexpr std::size_t kOffVariantVecMapBegin         = 0x028; // const uint8_t* entry array begin
+inline constexpr std::size_t kOffVariantVecMapEnd           = 0x030; // const uint8_t* entry array end
+inline constexpr std::size_t kVariantVecMapEntryStride      = 0x020; // sizeof(VariantVectorMap entry) = 32 B
+inline constexpr std::size_t kOffVariantEntryKeyHash        = 0x000; // uint32_t key hash inside entry
+inline constexpr std::size_t kOffVariantEntryVar            = 0x008; // embedded Variant inside entry
+inline constexpr std::size_t kOffVariantDataPtr             = 0x008; // const int32_t* array payload inside Variant
+inline constexpr std::size_t kOffVariantElemSize            = 0x010; // uint32_t element byte size inside Variant
+inline constexpr std::size_t kOffVariantCountField          = 0x014; // uint32_t packed count/flags inside Variant
+inline constexpr uint32_t    kVariantCountMask              = 0x00FFFFFFu; // 24-bit element count mask at +0x14
+inline constexpr std::size_t kVariantMapVtblFindSlot        = 12; // vt[12] (+0x60) const TypedVariant* FindVariant(uint32_t keyHash)
+inline constexpr std::size_t kVariantMapVtblSetUInt32Slot   = 37; // vt[37] (+0x128) SetUInt32(uint32_t keyHash, uint32_t val)
+inline constexpr std::size_t kVariantMapVtblSetInt32Slot    = 38; // vt[38] (+0x130) SetInt32(uint32_t keyHash, int32_t val)
+
+// --- GameEffects::Requirement & Subject Interface ---
+inline constexpr std::size_t kOffReqSubject                 = 0x040; // ISubject* m_pSubject inside GameEffects::Requirement
+inline constexpr std::size_t kOffPlayerSubjectThunkAdj      = 0x008; // multiple-inheritance this-adjustment from IPlayerSubject to holder
+inline constexpr std::size_t kSubjectVtblGetInterfaceSlot   = 2; // vt[2] (+0x10) void* GetInterface(const GUID*, bool)
+inline constexpr std::size_t kSubjectHolderVtblGetPlayerSlot = 1; // vt[1] (+0x08) Player::Instance* GetPlayer()
 
 // --- Game, Victory & GlobalParameters ---
 inline constexpr std::size_t kOffGameCurrentTurn            = game::kCurrentTurn; // int32_t
@@ -49,12 +99,17 @@ inline constexpr std::size_t kOffPlotTerrain                = 0x02C; // int16_t
 inline constexpr std::size_t kOffPlotIsHills                = 0x035; // int8_t
 inline constexpr std::size_t kOffPlotRiverFlags             = 0x037; // int8_t (>0 => river)
 inline constexpr std::size_t kOffPlotFlags                  = 0x03A; // bit 3 => impassable
+inline constexpr uint8_t     kPlotFlagImpassable            = 0x08;  // bit 3 of kOffPlotFlags (+0x3A) => impassable
 inline constexpr std::size_t kOffPlotFeature                = 0x03C; // int16_t
 inline constexpr std::size_t kOffPlotResource               = 0x040; // int16_t
 inline constexpr std::size_t kOffPlotImprovement            = 0x044; // int16_t
 inline constexpr std::size_t kOffPlotPillaged               = 0x04D; // uint8_t (bit 0 => improvement pillaged)
+inline constexpr std::size_t kOffPlotVtblGetCityAttrs       = plot::kVtGetCityAttrs; // vtable byte offset +0x30
+inline constexpr std::size_t kPlotVtblGetCityAttrsSlot      = plot::kVtGetCityAttrs / 8; // vt[6] (+0x30) GetCityAttributes
 inline constexpr std::size_t kOffCityAttrOwner              = city_attr::kOwner; // int8_t
 inline constexpr std::size_t kOffVisCurLayer                = 0x120; // struct { +0x08 count, +0x10 int16_t* }
+inline constexpr std::size_t kOffVisLayerCount              = visibility_layer::kCount; // uint32_t inside VisibilityLayer
+inline constexpr std::size_t kOffVisLayerVals               = visibility_layer::kVals; // const int16_t* inside VisibilityLayer
 inline constexpr std::size_t kOffVisRevealedPtr             = 0x138; // uint8_t*
 inline constexpr std::size_t kOffVisCount                   = 0x148; // uint32_t
 inline constexpr std::size_t kOffCityAttrCityId             = city_attr::kCityId; // int32_t owning cityId inside Plot::CityAttributes
@@ -132,11 +187,19 @@ inline constexpr std::size_t kOffPlayerCultureQueueSize     = 0x418; // uint32_t
 // --- Religion, Artifacts, Great Works & Great People ---
 inline constexpr std::size_t kOffPlayerRelBeliefsEarn       = 0x0F8; // int32_t m_iNumBeliefsEarned (FAutoVar at +0xE8)
 inline constexpr std::size_t kOffGameRelPantheonCost        = 0x0E8; // int32_t m_iPantheonFaithCost (Online: 12, Standard: 25)
-inline constexpr std::size_t kOffGameArtifactsVec           = 0x0B8; // eastl::vector<Artifact> {begin, end}, stride 0x1C (+0x00 Type, +0x0C ActingPid, +0x14 TargetPid)
+inline constexpr std::size_t kOffGameArtifactsVec           = 0x0B8; // eastl::vector<Artifact> {begin, end}, stride 0x1C
+inline constexpr std::size_t kArtifactEntryStride           = 0x01C; // sizeof(Game::Artifact) = 28 B
+inline constexpr std::size_t kOffArtifactType               = 0x000; // int32_t ArtifactType (1=GoodyHut, 2=BarbCamp, 5=HeroicRelic)
+inline constexpr std::size_t kOffArtifactActingPid          = 0x00C; // int32_t acting player ID
+inline constexpr std::size_t kOffArtifactTargetPid          = 0x014; // int32_t target player ID
 inline constexpr std::size_t kOffPlayerReligion             = 0x720; // Player::Religion*
 inline constexpr std::size_t kOffReligionFaithFixed         = 0x0B0; // int32_t (FixedPoint / 256)
 inline constexpr std::size_t kOffGpPastTimelineBegin        = 0x0D0; // m_aPastTimeline begin inside Game::GreatPeople (stride 0x18)
 inline constexpr std::size_t kOffGpPastTimelineEnd          = 0x0D8; // m_aPastTimeline end inside Game::GreatPeople
+inline constexpr std::size_t kGpTimelineEntryStride         = 0x018; // sizeof(GreatPeople::PastTimelineEntry) = 24 B
+inline constexpr std::size_t kOffGpTimelineIndiv            = 0x000; // int32_t individual index
+inline constexpr std::size_t kOffGpTimelineClass            = 0x004; // int32_t great person class index
+inline constexpr std::size_t kOffGpTimelineEra              = 0x008; // int32_t era index
 inline constexpr std::size_t kOffGameCultureGwBegin         = 0x118; // const Game::GreatWork* mpBegin (inside Game::Culture FAutoVar at +0x108)
 inline constexpr std::size_t kOffGameCultureGwEnd           = 0x120; // const Game::GreatWork* mpEnd
 inline constexpr std::size_t kGameGreatWorkStride           = 0x018; // sizeof(Game::GreatWork) = 24 B
@@ -200,10 +263,19 @@ inline constexpr std::size_t kOffDealItemToPlayer           = 0x02C; // int32_t 
 inline constexpr std::size_t kOffDiploVisLevelsPtr          = 0x1B8; // int32_t* visLevels[otherPid] inside Player::Diplomacy
 inline constexpr std::size_t kOffEspSpyCapacity             = 0x0F0; // int32_t m_iSpyCapacity inside Player::Espionage
 inline constexpr std::size_t kOffDealItemEnactedTurn        = 0x020; // int32_t m_iEnactedTurn (endTurn = m_iEnactedTurn + m_iDuration)
-inline constexpr std::size_t kDealItemVtblGetTypeSlot       = 1; // vt[1]  (+0x08) uint32_t GetType() const
+inline constexpr std::size_t kDealItemVtblDtorSlot          = 0;  // vt[0]  (+0x00) scalar deleting destructor(void*, int32_t)
+inline constexpr std::size_t kDealItemVtblGetTypeSlot       = 1;  // vt[1]  (+0x08) uint32_t GetType() const
+inline constexpr std::size_t kDealItemVtblGetSubTypeSlot    = 2;  // vt[2]  (+0x10) int32_t GetSubType() const
+inline constexpr std::size_t kDealItemVtblSetSubTypeSlot    = 3;  // vt[3]  (+0x18) void SetSubType(int32_t)
+inline constexpr std::size_t kDealItemVtblGetAmountSlot     = 6;  // vt[6]  (+0x30) int32_t GetAmount() const
+inline constexpr std::size_t kDealItemVtblSetAmountSlot     = 7;  // vt[7]  (+0x38) void SetAmount(int32_t)
+inline constexpr std::size_t kDealItemVtblGetMaxAmountSlot  = 8;  // vt[8]  (+0x40) int32_t GetMaxAmount() const
 inline constexpr std::size_t kDealItemVtblGetValTypeSlot    = 10; // vt[10] (+0x50) const TypedVariant* GetValueType() const
+inline constexpr std::size_t kDealItemVtblSetValTypeSlot    = 11; // vt[11] (+0x58) void SetValueType(const TypedVariant*)
 inline constexpr std::size_t kDealItemVtblIsMutualSlot      = 15; // vt[15] (+0x78) bool IsMutual() const
 inline constexpr std::size_t kDealItemVtblIsExpiredSlot     = 16; // vt[16] (+0x80) bool IsExpired() const
+inline constexpr std::size_t kDealItemVtblGetParamsSlot     = 31; // vt[31] (+0xF8) const TypedVariantMap* GetParameters() const
+inline constexpr std::size_t kDealItemVtblEditParamsSlot    = 32; // vt[32] (+0x100) TypedVariantMap* EditParameters()
 inline constexpr std::size_t kOffDealIsDemand               = 0x00D; // uint8_t m_bIsDemand inside Deal::Instance
 inline constexpr std::size_t kOffDealItemId                 = 0x010; // uint32_t m_iID inside Deal::Item::Instance
 inline constexpr std::size_t kOffDealItemLocked             = 0x08A; // uint8_t m_bLocked inside Deal::Item::Instance
@@ -212,9 +284,13 @@ inline constexpr std::size_t kOffDealItemUnacceptable       = 0x08B; // uint8_t 
 // --- World Congress & Emergencies ---
 inline constexpr std::size_t kOffResTargetPtr               = congress::kResTargetPtr; // ResolutionTargetBase* inside Congress::Resolution
 inline constexpr std::size_t kOffResTargetPossBase          = congress::kTargetPossBase; // CivVector<int32_t> m_aPossibleTargets[64] (stride 24)
+inline constexpr std::size_t kResTargetPossStride           = congress::kTargetPossStride; // sizeof(TypesVecHeader) = 24 B
 inline constexpr std::size_t kOffDiscTargetPlayer           = 0x00C; // int32_t m_eTargetPlayer inside Congress::Discussion
 inline constexpr std::size_t kOffDiscType                   = 0x138; // int32_t m_eDiscussionType inside Congress::Discussion
 inline constexpr std::size_t kOffVotingRestrictFlags        = 0x030; // uint8_t bit0=NoUpvote, bit1=NoDownvote
+inline constexpr uint8_t     kVotingRestrictNoUpvote        = 0x01;  // bit 0 of kOffVotingRestrictFlags
+inline constexpr uint8_t     kVotingRestrictNoDownvote      = 0x02;  // bit 1 of kOffVotingRestrictFlags
+inline constexpr uint32_t    kCongressRestrictionNone       = 0xFFFFFFFFu; // unblocked sentinel from GetDiscussionsToDecideOn
 inline constexpr std::size_t kOffCongressAccumStartVotes    = 0x0B8; // int32_t m_iAccumulateStartVotes
 inline constexpr std::size_t kOffCongressLastNormalTurn     = 0x0D0; // int32_t m_iLastNormalSession (-1 if none held yet)
 inline constexpr std::size_t kOffCongressLastSpecialTurn    = 0x0E8; // int32_t m_iLastSpecialSession (-1 if none)
@@ -227,6 +303,8 @@ inline constexpr std::size_t kOffResChosenOptions           = congress::kResChoi
 inline constexpr std::size_t kOffResWinningPlayer           = congress::kResWinPlayer; // int32_t m_eWinningPlayer (-1 if none/uncomputed)
 inline constexpr std::size_t kOffResTargetFinalTarget       = 0x008; // int32_t m_eFinalTarget inside all 16 Resolution*Target subclasses
 inline constexpr std::size_t kOffResTargetChosenArr         = congress::kTargetChosenArr; // uint32_t m_aChosenTarget[64] inside Resolution*Target
+inline constexpr std::size_t kResTargetVtblStride           = 0x178; // 47 qwords between consecutive Resolution*Target vtables
+inline constexpr std::size_t kResTargetClassCount           = 16; // 16 concrete Resolution*Target subclasses
 inline constexpr int32_t     kResTargetTypePlayer           = 10; // (kVtblResPlayerTarget - kVtblResTargetBase) / 0x178
 inline constexpr std::size_t kResTargetVtblGetChosenSlot    = congress::kVtblGetChosenSlot; // vt[43] (+0x158) GetChosenTargetIndices
 inline constexpr std::size_t kResTargetVtblGetFinalSlot     = 44; // vt[44] (+0x160) GetFinalTarget
@@ -262,6 +340,7 @@ inline constexpr std::size_t kOffCityCulture                = 0xB90; // City::Cu
 inline constexpr std::size_t kOffCityCitizens               = 0xC28; // City::Citizens (embedded inside FAutoVariable at +0xC18)
 inline constexpr std::size_t kOffCityBuildings              = city::kBuildings; // City::Buildings (embedded inside FAutoVariable at +0xCA0)
 inline constexpr std::size_t kOffCityBuildQueueAuto         = 0x10C0; // FAutoVariable<BuildQueue> -> +0x10 or edit()
+inline constexpr std::size_t kOffCityBuildQueue             = city::kBuildQueue; // embedded City::BuildQueue (kOffCityBuildQueueAuto + 0x10)
 inline constexpr std::size_t kOffCityCulturalIdentity       = 0x1630; // City::CulturalIdentity (embedded)
 inline constexpr std::size_t kOffCityCultLoyaltyFixed       = 0x0A8; // int32_t m_kLoyalty (FixedPoint / 256)
 inline constexpr std::size_t kOffCityOrigOwner              = 0x220; // int32_t m_eOriginalOwner
@@ -309,12 +388,16 @@ inline constexpr std::size_t kOffBuildQueueNodeForm         = 0x020; // int32_t 
 inline constexpr std::size_t kOffBuildQueueNodeLoc          = 0x028; // PlotCoord m_kLocation ({int32_t x, y})
 inline constexpr std::size_t kOffBuildQueueNodeType         = 0x030; // int32_t orderType (0=Unit, 1=Building, 2=District, 3=Project)
 inline constexpr std::size_t kOffBuildQueueNodeFlags        = 0x034; // uint32_t flags (PARAM_FLAGS)
+inline constexpr uint32_t    kBuildQueueNodeFlagRepair      = 0x01u; // bit 0 of kOffBuildQueueNodeFlags => repair order
 
 // --- Unit ---
 inline constexpr std::size_t kOffUnitArchComp               = 0x888; // Unit::Archaeology component inside Unit::Instance
 inline constexpr std::size_t kOffUnitArchHomeCityId         = 0x8A0; // int32_t m_iHomeCityId inside Unit::Instance
 inline constexpr std::size_t kOffUnitArchHomeBldgIdx        = 0x8A4; // int32_t m_iHomeBuildingIdx inside Unit::Instance
 inline constexpr std::size_t kOffUnitArtifactIdx            = 0x8AC; // int32_t m_iArtifactIndex inside Unit::Instance
+inline constexpr std::size_t kOffUnitArchStateIdx0          = 0x010; // int32_t artifact slot 0 inside Unit::Archaeology state
+inline constexpr std::size_t kOffUnitArchStateIdx1          = 0x014; // int32_t artifact slot 1 inside Unit::Archaeology state
+inline constexpr std::size_t kOffUnitArchStateChoosing      = 0x019; // uint8_t bIsChoosingArtifact inside Unit::Archaeology state
 inline constexpr std::size_t kOffUnitEspAutoVar             = 0x8C8; // FAutoVariable<Unit::Espionage> inside Unit::Instance (value at +0x8D8)
 inline constexpr std::size_t kOffUnitEspOperation           = 0x920; // int32_t m_eOperation inside Unit::Instance (0x8D8+0x48; -1 if idle)
 inline constexpr std::size_t kOffUnitEspEscaping            = 0x959; // uint8_t m_bIsEscaping inside Unit::Instance (0x8D8+0x81)
@@ -368,18 +451,134 @@ inline constexpr std::size_t kOffUnitEspIsEscaping          = 0x081; // uint8_t 
 // --- AI Controllers ---
 inline constexpr std::size_t kOffAiEspPlayer                = 0x098; // Player::Instance* inside AI::Espionage
 inline constexpr std::size_t kOffAiDiploPlayer              = 0x098; // Player::Instance* inside AI::Diplomatic
-inline constexpr std::size_t kOffAiCtrlPlayer               = 0x090; // Player::Instance*
-inline constexpr std::size_t kOffAiCtrlPriority             = 0x108; // int32_t (-1 = done turn)
+inline constexpr std::size_t kOffAiTacticalPlayer           = 0x098; // Player::Instance* inside AI::Tactical
+inline constexpr std::size_t kOffAiResearchPlayer           = 0x098; // Player::Instance* inside AI::Research
+inline constexpr std::size_t kOffAiGovPlayer                = 0x098; // Player::Instance* inside AI::Governors
+inline constexpr std::size_t kOffAiReligiousPlayer          = 0x098; // Player::Instance* inside AI::Religious
+inline constexpr std::size_t kOffAiEconomicPlayer           = 0x098; // Player::Instance* inside AI::Economic
+inline constexpr std::size_t kOffAiCtrlPlayer               = 0x090; // Player::Instance* inside AI::Control::Manager
+inline constexpr std::size_t kOffAiCityBuildCity            = 0x090; // City::Instance* inside AI::CityBuild
+inline constexpr std::size_t kOffAiCulturePlayer            = 0x090; // Player::Instance* inside AI::CultureAi
+inline constexpr std::size_t kOffAiGrandStratPlayer         = 0x090; // Player::Instance* inside AI::GrandStrategic
+inline constexpr std::size_t kOffAiMilitaryPlayer           = 0x090; // Player::Instance* inside AI::Military
+inline constexpr std::size_t kOffAiCtrlPriority             = 0x108; // int32_t (-1 = done turn, 4 = activate)
 
-// --- Definition Field Offsets ---
+// --- Definition Field Offsets & Flags ---
 inline constexpr std::size_t kOffBeliefDefClassHash         = 0x018; // uint32_t m_hBeliefClassHash inside Definition::Belief
 inline constexpr std::size_t kOffDistDefTravelTime          = 0x04C; // int32_t TravelTime inside Definition::District (>0 indicates escape route)
 inline constexpr std::size_t kOffBldgDefPurchaseYield       = 0x020; // uint32_t MakeHash(PurchaseYield), 0 if not purchasable
 inline constexpr std::size_t kOffBldgDefFlags2              = 0x159; // bit 4 (0x10) => RequiresPlacement (Wonders)
+inline constexpr uint8_t     kBldgDefFlag2RequiresPlacement = 0x10;  // bit 4 of kOffBldgDefFlags2 (+0x159)
 inline constexpr std::size_t kOffUnitDefPurchaseYield       = 0x02C; // uint32_t MakeHash(PurchaseYield), 0 if not purchasable
 inline constexpr std::size_t kOffUnitDefFlags2              = 0x1B9; // uint8_t bit 7 (0x80): MustPurchase flag
+inline constexpr uint8_t     kUnitDefFlag2MustPurchase      = 0x80;  // bit 7 of kOffUnitDefFlags2 (+0x1B9)
 inline constexpr std::size_t kOffGwDefObjTypePtr            = 0x0B8; // const Definition::GreatWorkObject* inside Definition::GreatWork
 inline constexpr std::size_t kOffGwObjDefType               = 0x014; // int32_t eObjectType inside Definition::GreatWorkObject
+inline constexpr std::size_t kOffRouteDefHash               = 0x018; // uint32_t m_Hash inside Definition::Route
+inline constexpr std::size_t kOffRouteXp2DefBuildCharges    = 0x01C; // int32_t BuildCharges inside Definition::Route_XP2
+
+// --- Verified Engine Enums ---
+enum class DealProposalAction : int32_t {
+    Accepted = 1,
+    Rejected = 2,
+    Adjusted = 3,
+    Proposed = 4,
+    Demanded = 5,
+    Equalize = 6,
+    Closed   = 8,
+};
+
+enum class DealValidationResult : int32_t {
+    Valid = 1,
+};
+
+enum class DealDirection : int32_t {
+    Outgoing = 0,
+    Incoming = 1,
+};
+
+enum class DealCitySubType : int32_t {
+    Transfer = 0,
+    Cede     = 1,
+};
+
+enum class BuildQueueOrderType : int32_t {
+    Unit     = 0,
+    Building = 1,
+    District = 2,
+    Project  = 3,
+};
+
+enum class BuildQueueInsertMode : int32_t {
+    Exclusive = 0,
+    Default   = 3,
+    RemoveAt  = 7,
+    ReplaceAt = 11,
+};
+
+enum class PlayerOpReqMode : int32_t {
+    Append = 2,
+};
+
+enum class AiCtrlPriority : int32_t {
+    Done     = -1,
+    Activate = 4,
+};
+
+enum class CityDestroyDirective : int32_t {
+    LiberateFounder       = 0,
+    LiberatePreviousOwner = 1,
+    Keep                  = 2,
+    Raze                  = 3,
+    Refuse                = 4,
+};
+
+enum class EspionageResultType : int32_t {
+    Killed            = 0,
+    Captured          = 1,
+    FailEscape        = 2,
+    SuccessDetected   = 4,
+    SuccessUndetected = 5,
+};
+
+enum class ArtifactType : int32_t {
+    GoodyHut      = 1,
+    BarbarianCamp = 2,
+    HeroicRelic   = 5,
+};
+
+enum class ResourceAmountSource : int32_t {
+    Owned    = 0,
+    Imported = 1,
+};
+
+enum class QuestState : int32_t {
+    None      = 0,
+    Active    = 1,
+    Completed = 2,
+    Cancelled = 3,
+};
+inline constexpr int32_t kQuestStateActive = static_cast<int32_t>(QuestState::Active);
+
+enum class YieldType : int32_t {
+    Food       = 0,
+    Production = 1,
+    Gold       = 2,
+    Science    = 3,
+    Culture    = 4,
+    Faith      = 5,
+};
+
+enum class MilitaryFormationType : int32_t {
+    Standard     = 0,
+    CorpsOrFleet = 1,
+    ArmyOrArmada = 2,
+};
+
+enum class RequirementResult : int32_t {
+    Met    = 0,
+    NotMet = 1,
+};
 
 // --- Precomputed Identifier Hashes (MakeHash) ---
 inline constexpr uint32_t    kHashPlayerOpMoveGreatWork     = 0x291D387Eu; // MakeHash("MOVE_GREAT_WORK")
@@ -406,5 +605,103 @@ inline constexpr uint32_t    kHashValReplaceAt              = 0xAD93938Eu; // Ma
 inline constexpr uint32_t    kHashValSwap                   = 0xB9DD137Cu; // MakeHash("VALUE_SWAP")
 inline constexpr uint32_t    kHashValMoveTo                 = 0xF65158F0u; // MakeHash("VALUE_MOVE_TO")
 inline constexpr uint32_t    kHashValClear                  = 0x6F471C0Cu; // MakeHash("VALUE_CLEAR")
+
+// Deal Item & Agreement Hashes (string-verified via MakeHash)
+inline constexpr uint32_t    kHashDealItemGold              = MakeHash("DEAL_ITEM_GOLD");               // 0x05EB0DF7u
+inline constexpr uint32_t    kHashDealItemResources         = MakeHash("DEAL_ITEM_RESOURCES");          // 0xC03F9783u
+inline constexpr uint32_t    kHashDealItemCities            = MakeHash("DEAL_ITEM_CITIES");             // 0xD384EEB7u
+inline constexpr uint32_t    kHashDealItemAgreements        = MakeHash("DEAL_ITEM_AGREEMENTS");         // 0x8BBF84CCu
+inline constexpr uint32_t    kHashDealItemCaptive           = MakeHash("DEAL_ITEM_CAPTIVE");            // 0x9CADB110u
+inline constexpr uint32_t    kHashDealItemGreatWork         = MakeHash("DEAL_ITEM_GREATWORK");          // 0x7B595C2Du
+inline constexpr uint32_t    kHashDealItemFavor             = MakeHash("DEAL_ITEM_FAVOR");              // 0x89431D84u
+inline constexpr uint32_t    kHashDealAgreeOpenBorders      = MakeHash("DIPLOACTION_OPEN_BORDERS");     // 0xF18DFD9Au
+inline constexpr uint32_t    kHashDealAgreeAlliance         = MakeHash("DIPLOACTION_ALLIANCE");         // 0x6932036Bu
+inline constexpr uint32_t    kHashDealAgreePeace            = MakeHash("DIPLOACTION_MAKE_PEACE");       // 0x209AFA81u
+inline constexpr uint32_t    kHashDealAgreeJointWar         = MakeHash("DIPLOACTION_JOINT_WAR");        // 0x236DDA8Au
+inline constexpr uint32_t    kHashDealAgreeThirdWar         = MakeHash("DIPLOACTION_THIRD_PARTY_WAR");  // 0xB4F62DA2u
+inline constexpr uint32_t    kHashParamWarType              = MakeHash("WarType");                      // 0xC9F3BFE3u
+
+// Operation Results, Commands & Defense Types
+inline constexpr uint32_t    kHashResKeyPlots               = MakeHash("RESULT_PLOTS");                 // 0x7341AB55u
+inline constexpr uint32_t    kHashCmdManageCitizen          = MakeHash("MANAGE");                       // 0x2B759233u
+inline constexpr uint32_t    kHashDefenseGarrison           = 0x5E97D629u; // DEFENSE_GARRISON
+inline constexpr uint32_t    kHashDefenseOuter              = 0x6DA56A3Du; // DEFENSE_OUTER
+
+// Diplomacy Actions, Statements, Warnings & Promises
+inline constexpr uint32_t    kHashActSetDelegation          = MakeHash("SET_DELEGATION");
+inline constexpr uint32_t    kHashActSetEmbassy             = MakeHash("SET_EMBASSY");
+inline constexpr uint32_t    kHashActDeclareFriend          = MakeHash("DECLARE_FRIEND");
+inline constexpr uint32_t    kHashActRenewAlliance          = MakeHash("RENEW_ALLIANCE");
+inline constexpr uint32_t    kHashActSetOpenBorders         = MakeHash("SET_OPEN_BORDERS");
+inline constexpr uint32_t    kHashActMakePromise            = MakeHash("MAKE_PROMISE");
+inline constexpr uint32_t    kHashStmtWarnTroops            = MakeHash("WARNING_TOO_MANY_TROOPS_NEAR_ME");
+inline constexpr uint32_t    kHashStmtWarnSettle            = MakeHash("WARNING_DONT_SETTLE_NEAR_ME");
+inline constexpr uint32_t    kHashStmtWarnConvert           = MakeHash("WARNING_STOP_CONVERTING_MY_CITIES");
+inline constexpr uint32_t    kHashStmtWarnSpy               = MakeHash("WARNING_STOP_SPYING_ON_ME");
+inline constexpr uint32_t    kHashStmtWarnArtifacts         = MakeHash("WARNING_STOP_DIGGING_UP_ARTIFACTS");
+inline constexpr uint32_t    kHashPromiseBorderTroops       = 0x9C55A0D8u; // Move Troops from Border promise hash
+inline constexpr uint32_t    kHashPromiseDontSettle         = MakeHash("PROMISE_DONT_SETTLE_NEAR_ME");
+inline constexpr uint32_t    kHashPromiseDontConvert        = MakeHash("PROMISE_DONT_CONVERT_MY_CITIES");
+inline constexpr uint32_t    kHashPromiseDontSpy            = MakeHash("PROMISE_DONT_SPY_ON_ME");
+inline constexpr uint32_t    kHashPromiseDontDigArtifacts   = MakeHash("PROMISE_DONT_DIG_UP_MY_ARTIFACTS");
+inline constexpr uint32_t    kHashDiploSurpriseWar          = MakeHash("DIPLOACTION_DECLARE_SURPRISE_WAR");
+inline constexpr uint32_t    kHashDiploDenounce             = MakeHash("DIPLOACTION_DENOUNCE");
+inline constexpr uint32_t    kHashDiploProposeTrade         = MakeHash("DIPLOACTION_PROPOSE_TRADE");
+inline constexpr uint32_t    kHashDiploDemandTribute        = MakeHash("DIPLOACTION_DEMAND_TRIBUTE");
+inline constexpr uint32_t    kHashDiploDelegation           = MakeHash("DIPLOACTION_DIPLOMATIC_DELEGATION");
+inline constexpr uint32_t    kHashDiploEmbassy              = MakeHash("DIPLOACTION_RESIDENT_EMBASSY");
+inline constexpr uint32_t    kHashDiploKeepPromiseSettle    = MakeHash("DIPLOACTION_KEEP_PROMISE_DONT_SETTLE_TOO_NEAR");
+inline constexpr uint32_t    kHashDiploKeepPromiseConvert   = MakeHash("DIPLOACTION_KEEP_PROMISE_DONT_CONVERT");
+inline constexpr uint32_t    kHashDiploKeepPromiseSpy       = MakeHash("DIPLOACTION_KEEP_PROMISE_DONT_SPY");
+inline constexpr uint32_t    kHashDiploKeepPromiseArtifacts = MakeHash("DIPLOACTION_KEEP_PROMISE_DONT_DIG_ARTIFACTS");
+inline constexpr uint32_t    kHashWarSurprise               = MakeHash("SURPRISE_WAR");
+
+// Common Player / City / Unit Operations, Commands, Parameters, Activities & Yields
+inline constexpr uint32_t    kHashPlayerOpChooseTech        = MakeHash("CHOOSE_TECH");
+inline constexpr uint32_t    kHashPlayerOpChooseCivic       = MakeHash("CHOOSE_CIVIC");
+inline constexpr uint32_t    kHashCityOpBuild               = MakeHash("CITYOPERATION_BUILD");
+inline constexpr uint32_t    kHashCityCmdPurchase           = MakeHash("CITYCOMMAND_PURCHASE");
+inline constexpr uint32_t    kHashCityCmdSwapTileOwner      = MakeHash("CITYCOMMAND_SWAP_TILE_OWNER");
+inline constexpr uint32_t    kHashCityCmdWmdStrike          = MakeHash("CITYCOMMAND_WMD_STRIKE");
+inline constexpr uint32_t    kHashUnitCmdCancel             = MakeHash("UNITCOMMAND_CANCEL");
+inline constexpr uint32_t    kHashUnitCmdDelete             = MakeHash("UNITCOMMAND_DELETE");
+inline constexpr uint32_t    kHashUnitCmdPromote            = MakeHash("UNITCOMMAND_PROMOTE");
+inline constexpr uint32_t    kHashUnitCmdUpgrade            = MakeHash("UNITCOMMAND_UPGRADE");
+inline constexpr uint32_t    kHashUnitCmdCondemnHeretic     = MakeHash("UNITCOMMAND_CONDEMN_HERETIC");
+inline constexpr uint32_t    kHashUnitOpMoveTo              = MakeHash("UNITOPERATION_MOVE_TO");
+inline constexpr uint32_t    kHashUnitOpFoundCity           = MakeHash("UNITOPERATION_FOUND_CITY");
+inline constexpr uint32_t    kHashUnitOpHeal                = MakeHash("UNITOPERATION_HEAL");
+inline constexpr uint32_t    kHashUnitOpRangeAttack         = MakeHash("UNITOPERATION_RANGE_ATTACK");
+inline constexpr uint32_t    kHashUnitOpSpyCounterspy       = MakeHash("UNITOPERATION_SPY_COUNTERSPY");
+inline constexpr uint32_t    kHashUnitOpSpyListeningPost    = MakeHash("UNITOPERATION_SPY_LISTENING_POST");
+inline constexpr uint32_t    kHashParamX0                   = MakeHash("PARAM_X0");
+inline constexpr uint32_t    kHashParamY0                   = MakeHash("PARAM_Y0");
+inline constexpr uint32_t    kHashParamX1                   = MakeHash("PARAM_X1");
+inline constexpr uint32_t    kHashParamY1                   = MakeHash("PARAM_Y1");
+inline constexpr uint32_t    kHashParamUnitType             = MakeHash("PARAM_UNIT_TYPE");
+inline constexpr uint32_t    kHashParamBuildingType         = MakeHash("PARAM_BUILDING_TYPE");
+inline constexpr uint32_t    kHashParamDistrictType         = MakeHash("PARAM_DISTRICT_TYPE");
+inline constexpr uint32_t    kHashParamProjectType          = MakeHash("PARAM_PROJECT_TYPE");
+inline constexpr uint32_t    kHashParamYieldType            = MakeHash("PARAM_YIELD_TYPE");
+inline constexpr uint32_t    kHashParamTechType             = MakeHash("PARAM_TECH_TYPE");
+inline constexpr uint32_t    kHashParamCivicType            = MakeHash("PARAM_CIVIC_TYPE");
+inline constexpr uint32_t    kHashParamManageCitizen        = MakeHash("PARAM_MANAGE_CITIZEN");
+inline constexpr uint32_t    kHashParamSwapTileOwner        = MakeHash("PARAM_SWAP_TILE_OWNER");
+inline constexpr uint32_t    kHashParamQueueLocation        = MakeHash("PARAM_QUEUE_LOCATION");
+inline constexpr uint32_t    kHashParamQueueSourceLocation  = MakeHash("PARAM_QUEUE_SOURCE_LOCATION");
+inline constexpr uint32_t    kHashParamQueueDestLocation    = MakeHash("PARAM_QUEUE_DESTINATION_LOCATION");
+inline constexpr uint32_t    kHashActivityHold              = MakeHash("ACTIVITY_HOLD");
+inline constexpr uint32_t    kHashActivitySleep             = MakeHash("ACTIVITY_SLEEP");
+inline constexpr uint32_t    kHashActivitySentry            = MakeHash("ACTIVITY_SENTRY");
+inline constexpr uint32_t    kHashActivityHeal              = MakeHash("ACTIVITY_HEAL");
+inline constexpr uint32_t    kHashActivityExplore           = MakeHash("ACTIVITY_EXPLORE");
+inline constexpr uint32_t    kHashYieldFood                 = MakeHash("YIELD_FOOD");
+inline constexpr uint32_t    kHashYieldProduction           = MakeHash("YIELD_PRODUCTION");
+inline constexpr uint32_t    kHashYieldGold                 = MakeHash("YIELD_GOLD");
+inline constexpr uint32_t    kHashYieldScience              = MakeHash("YIELD_SCIENCE");
+inline constexpr uint32_t    kHashYieldCulture              = MakeHash("YIELD_CULTURE");
+inline constexpr uint32_t    kHashYieldFaith                = MakeHash("YIELD_FAITH");
+inline constexpr uint32_t    kHashBeliefClassPantheon       = MakeHash("BELIEF_CLASS_PANTHEON");
+inline constexpr uint32_t    kHashBeliefClassFollower       = MakeHash("BELIEF_CLASS_FOLLOWER");
 
 }  // namespace civ6_xp2_abi::offsets
