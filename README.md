@@ -21,7 +21,7 @@ All four headers are pure C++17+ `constexpr` (zero Windows headers, zero STL con
 
 | Header | Namespace | Contents | When to Use |
 |---|---|---|---|
-| `include/civ6_xp2_abi/GameCoreXP2Abi.h` | `civ6_xp2_abi` (+ `game`, `map`, `plot`, `city_attr`, `player`, `city`, `district`, `unit`, `congress`, `lowland`) | Core 64-bit POD ABI structs (`ComponentID`, `PlotCoord`, `TypesVecHeader`, `EastlVecHeader`, `DefCollectionRaw`), core struct offsets, and `kTestedBuildVersion` (`"1.0.12.74"`). | **Always safe.** Include in any XP2 mod, including multi-build runtime loaders that resolve functions dynamically. |
+| `include/civ6_xp2_abi/GameCoreXP2Abi.h` | `civ6_xp2_abi` (+ `game`, `map`, `plot`, `city_attr`, `player`, `city`, `district`, `unit`, `congress`, `lowland`, `visibility_layer`) | Core 64-bit POD ABI structs (`ComponentID`, `PlotCoord`, `PlayerCityId`, `TypedVariant`, `TrackedValue`, `MsvcRefCountBaseHeader`, `VisibilityLayerRaw`, `TypesVecHeader`, `EastlVecHeader`, `DefCollectionRaw`), core struct offsets, and `kTestedBuildVersion` (`"1.0.12.74"`). | **Always safe.** Include in any XP2 mod, including multi-build runtime loaders that resolve functions dynamically. |
 | `include/civ6_xp2_abi/GameCoreXP2Offsets.h` | `civ6_xp2_abi::offsets` | Comprehensive struct field offsets, strides, sizes, bitmasks, enum/domain indices, vtable slot indices, and precomputed `MakeHash` parameter/value constants. Aliases offsets already defined in `GameCoreXP2Abi.h` (single source of truth). | Include when reading/inspecting GameCore object memory layouts without pulling in function RVAs. |
 | `include/civ6_xp2_abi/GameCoreXP2Rvas.h` | `civ6_xp2_abi::rva` | Opt-in Relative Virtual Address (RVA) table for `GameCore_XP2_FinalRelease.dll` functions, vtables (`kVtbl*`), and static data/GUID slots (tested on build `1.0.12.74`). | **Opt-in only.** Include when targeting the tested binary RVA layout directly. Runtime mods targeting multi-build portability should resolve functions dynamically via symbols or patterns instead of hardcoding RVAs from this header. |
 | `include/civ6_xp2_abi/CivHash.h` | `civ6_xp2_abi` | Clean-room C++17/C++20 `constexpr` and runtime Slicing-by-8 IEEE 802.3 CRC-32 (`MakeHash`, polynomial `0xEDB88320`, initial value `0xFFFFFFFF`, no final XOR; `nullptr -> 0u`). Optional `libdeflate` runtime acceleration via `CIV6_XP2_ABI_USE_LIBDEFLATE`. | Include whenever computing or verifying Civ VI identifier hashes at compile time or runtime. |
@@ -31,7 +31,7 @@ All four headers are pure C++17+ `constexpr` (zero Windows headers, zero STL con
 Add this repository as a subdirectory (or git submodule) and link against the `civ6_xp2_abi` header-only `INTERFACE` target:
 
 ```cmake
-add_subdirectory(third_party/civ6-xp2-abi)
+add_subdirectory(third-party/civ6-xp2-abi) # or your submodule path
 
 target_link_libraries(my_mod PRIVATE civ6_xp2_abi)
 ```
@@ -49,10 +49,10 @@ ctest --test-dir build --output-on-failure
 `tools/check_symdb_contracts.py` is a zero-dependency Python 3 CLI that cross-checks downstream target headers, profiler probe tables, hooked detour `typedef` signatures, and RVA headers (`GameCoreXP2Rvas.h` or downstream wrappers) against an externally supplied JSON symbol database (`--symdb`):
 
 ```bash
-# Run built-in self-tests (no external symdb required)
+# Run all 20 built-in self-tests (no external symdb required; pass -v / --verbose for informational notes)
 python3 tools/check_symdb_contracts.py --run-self-tests
 
-# Validate GameCoreXP2Rvas.h directly against an external symdb
+# Validate GameCoreXP2Rvas.h directly against an external symdb (add -v / --verbose for informational notes)
 python3 tools/check_symdb_contracts.py \
   --symdb /path/to/symdb.json \
   --rvas-header include/civ6_xp2_abi/GameCoreXP2Rvas.h
