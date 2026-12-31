@@ -2,6 +2,7 @@ build/
 build-*/
 target/
 .tools/
+crates/symdb-idb/Cargo.lock
 .ghidra-projects/
 artifacts/
 legacy/
