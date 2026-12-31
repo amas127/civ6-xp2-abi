@@ -79,7 +79,14 @@ inline constexpr std::size_t kSubjectHolderVtblGetPlayerSlot = 1; // vt[1] (+0x0
 
 // --- Game, Victory & GlobalParameters ---
 inline constexpr std::size_t kOffGameCurrentTurn            = game::kCurrentTurn; // int32_t
+inline constexpr std::size_t kOffGamePlayersMgr             = 0x240; // Player::Manager* (+0x2DA8 localPlayer, +0x2DAC localObserver)
+inline constexpr std::size_t kOffGameMap                    = 0x248; // Map::Instance*
+inline constexpr std::size_t kOffGameGlobalAi               = 0x250; // AI::GlobalAi*
 inline constexpr std::size_t kOffGameVictoryMgr             = 0x258; // Game::VictoryManager*
+inline constexpr std::size_t kOffGameEffects                = 0x260; // GameEffects::Instance*
+inline constexpr std::size_t kOffGameSummary                = 0x268; // GameSummary::Instance*
+inline constexpr std::size_t kOffGameContextParent          = 0x270; // Context::Instance*
+inline constexpr std::size_t kOffGameInitialized            = 0x2A4; // uint8_t m_bInitialized
 inline constexpr std::size_t kOffVictoryWinningTeam         = 0x004; // int32_t (-1 = ongoing)
 inline constexpr std::size_t kOffGameMaxTurns               = 0x0D8; // int32_t m_iMaxTurns inside Game::Instance
 inline constexpr std::size_t kOffGlobalParamGwArtLock       = 0x3B4; // int32_t GREATWORK_ART_LOCK_TIME (default 10)
@@ -93,22 +100,51 @@ inline constexpr std::size_t kOffMapWidth                   = map::kWidth; // in
 inline constexpr std::size_t kOffMapHeight                  = map::kHeight; // int32_t
 inline constexpr std::size_t kOffMapWrapX                   = 0x040; // uint8_t
 inline constexpr std::size_t kOffMapWrapY                   = 0x041; // uint8_t
+inline constexpr std::size_t kOffMapLandPlotCount           = 0x100; // int32_t m_iLandPlots
+inline constexpr std::size_t kOffMapOwnedPlotCount          = 0x118; // int32_t m_iOwnedPlots
 inline constexpr std::size_t kOffMapPlotsData               = map::kPlotsData; // Plot::Instance* (stride 0x50)
+inline constexpr std::size_t kOffMapUnits                   = 0x1D8; // embedded Map::UnitContainer
+inline constexpr std::size_t kOffMapValuesPtr               = 0x280; // Map::InstanceValues* (+0x00 VisMgr, +0x60 Areas, +0xC8 Landmasses, +0x368 Continents, +0x3B0 Cities)
 inline constexpr std::size_t kPlotStride                    = plot::kStride;
+inline constexpr std::size_t kOffPlotAreaPtr                = 0x008; // Map::Area::Instance*
+inline constexpr std::size_t kOffPlotLandmassPtr            = 0x010; // Map::Landmass::Instance*
+inline constexpr std::size_t kOffPlotRegionPtr              = 0x018; // Map::Region::Instance*
+inline constexpr std::size_t kOffPlotPropertiesPtr          = 0x020; // Data::TypedVariantKeyedContainer*
 inline constexpr std::size_t kOffPlotX                      = plot::kX; // int16_t
 inline constexpr std::size_t kOffPlotY                      = plot::kY; // int16_t
 inline constexpr std::size_t kOffPlotTerrain                = 0x02C; // int16_t
-inline constexpr std::size_t kOffPlotIsHills                = 0x035; // int8_t
-inline constexpr std::size_t kOffPlotRiverFlags             = 0x037; // int8_t (>0 => river)
-inline constexpr std::size_t kOffPlotFlags                  = 0x03A; // bit 3 => impassable
+inline constexpr std::size_t kOffPlotRiverEFlow             = 0x034; // int8_t m_eRiverEFlowDirection (-1 = none)
+inline constexpr std::size_t kOffPlotRiverSEFlow            = 0x035; // int8_t m_eRiverSEFlowDirection (-1 = none)
+inline constexpr std::size_t kOffPlotRiverSWFlow            = 0x036; // int8_t m_eRiverSWFlowDirection (-1 = none)
+[[deprecated("0x035 is m_eRiverSEFlowDirection (-1 = none), not hills; use kPlotFlagHills on kOffPlotFlags (+0x3A) or rva::kPlotIsHills (0x060220)")]]
+inline constexpr std::size_t kOffPlotIsHills                = 0x035; // DEPRECATED: actually m_eRiverSEFlowDirection
+inline constexpr std::size_t kOffPlotRiverFlags             = 0x037; // int8_t m_iRiverCrossingCount (>0 => has river)
+inline constexpr std::size_t kOffPlotRiverCrossingMask      = 0x038; // uint8_t m_cRiverCrossing edge bitmask
+inline constexpr std::size_t kOffPlotCliffCrossingMask      = 0x039; // uint8_t m_cCliffCrossing edge bitmask
+inline constexpr std::size_t kOffPlotFlags                  = 0x03A; // uint8_t bitfield (bit0=hills, bit3=impassable, bits4..6=river edges, bit7=NE cliff)
+inline constexpr uint8_t     kPlotFlagHills                 = 0x01;  // bit 0 of kOffPlotFlags (+0x3A) => m_bHills (prefer rva::kPlotIsHills if terrain mutated)
 inline constexpr uint8_t     kPlotFlagImpassable            = 0x08;  // bit 3 of kOffPlotFlags (+0x3A) => impassable
+inline constexpr uint8_t     kPlotFlagNEOfRiver             = 0x10;  // bit 4 of kOffPlotFlags (+0x3A) => IsNEOfRiver
+inline constexpr uint8_t     kPlotFlagWOfRiver              = 0x20;  // bit 5 of kOffPlotFlags (+0x3A) => IsWOfRiver
+inline constexpr uint8_t     kPlotFlagNWOfRiver             = 0x40;  // bit 6 of kOffPlotFlags (+0x3A) => IsNWOfRiver
 inline constexpr std::size_t kOffPlotFeature                = 0x03C; // int16_t
+inline constexpr std::size_t kOffPlotFeatureLayoutIdx       = 0x03E; // uint16_t m_iFeatureLayoutIndex
 inline constexpr std::size_t kOffPlotResource               = 0x040; // int16_t
+inline constexpr std::size_t kOffPlotResourceCount          = 0x042; // uint16_t m_iResourceCount
 inline constexpr std::size_t kOffPlotImprovement            = 0x044; // int16_t
-inline constexpr std::size_t kOffPlotPillaged               = 0x04D; // uint8_t (bit 0 => improvement pillaged)
+inline constexpr std::size_t kOffPlotImprovementOwner       = 0x046; // int8_t m_eImprovementOwner (-1 = none)
+inline constexpr std::size_t kOffPlotRouteEra               = 0x048; // int8_t m_eRouteEra (-1 = none)
+inline constexpr std::size_t kOffPlotCachedAppeal           = 0x04A; // int16_t m_iAppeal (cached)
+inline constexpr std::size_t kOffPlotUnitCount              = 0x04C; // int8_t m_iUnitCount
+inline constexpr std::size_t kOffPlotPillaged               = 0x04D; // uint8_t bitfield (bit0=impr pillaged, bit1=route pillaged, bit3=starting plot, bit5=feature added)
+inline constexpr uint8_t     kPlotFlagStartingPlot          = 0x08;  // bit 3 of kOffPlotPillaged (+0x4D) => IsStartingPlot
+inline constexpr uint8_t     kPlotFlagFeatureAdded          = 0x20;  // bit 5 of kOffPlotPillaged (+0x4D) => HasFeatureBeenAdded
 inline constexpr std::size_t kOffPlotVtblGetCityAttrs       = plot::kVtGetCityAttrs; // vtable byte offset +0x30
 inline constexpr std::size_t kPlotVtblGetCityAttrsSlot      = plot::kVtGetCityAttrs / 8; // vt[6] (+0x30) GetCityAttributes
+inline constexpr std::size_t kOffCityAttrWorkingCityId      = city_attr::kWorkingCityId; // int32_t working cityId inside Plot::CityAttributes
+inline constexpr std::size_t kOffCityAttrValidDomains       = city_attr::kValidDomains;  // int16_t valid domain bitmask inside Plot::CityAttributes
 inline constexpr std::size_t kOffCityAttrOwner              = city_attr::kOwner; // int8_t
+inline constexpr std::size_t kOffCityAttrWonderType         = city_attr::kWonderType;    // int16_t wonder building type (-1 = none) inside Plot::CityAttributes
 inline constexpr std::size_t kOffVisCurLayer                = 0x120; // struct { +0x08 count, +0x10 int16_t* }
 inline constexpr std::size_t kOffVisLayerCount              = visibility_layer::kCount; // uint32_t inside VisibilityLayer
 inline constexpr std::size_t kOffVisLayerVals               = visibility_layer::kVals; // const int16_t* inside VisibilityLayer
@@ -151,7 +187,11 @@ inline constexpr std::size_t kOffPlayerAiDiplomatic         = 0x660; // AI::Dipl
 inline constexpr std::size_t kOffPlayerEspionage            = 0x6F8; // Player::Espionage* inside Player::Instance
 inline constexpr std::size_t kOffPlayerId                   = player::kId; // int32_t
 inline constexpr std::size_t kOffPlayerIsAlive              = 0x258; // uint8_t
+inline constexpr std::size_t kOffPlayerWasEverAlive         = 0x270; // uint8_t m_bWasEverAlive
 inline constexpr std::size_t kOffPlayerIsTurnActive         = 0x288; // uint8_t
+inline constexpr std::size_t kOffPlayerPropertiesMap        = 0x528; // embedded Data::TypedVariantMap
+inline constexpr std::size_t kOffPlayerAiMilitary           = 0x680; // AI::Military*
+inline constexpr std::size_t kOffPlayerInfluenceMap         = 0x6B8; // AI::InfluenceMap*
 inline constexpr std::size_t kOffPlayerTrade                = 0x6C0; // Player::Trade*
 inline constexpr std::size_t kOffPlayerUnits                = player::kUnits; // Player::Units*
 inline constexpr std::size_t kOffPlayerCities               = player::kCities; // Player::Cities*
@@ -159,11 +199,15 @@ inline constexpr std::size_t kOffPlayerDiplomacy            = 0x6E0; // Player::
 inline constexpr std::size_t kOffPlayerDistricts            = player::kDistricts; // Player::Districts*
 inline constexpr std::size_t kOffPlayerCulture              = player::kCulture; // Player::Culture*
 inline constexpr std::size_t kOffPlayerResources            = 0x700; // Player::Resources*
+inline constexpr std::size_t kOffPlayerScoring              = 0x708; // Player::Scoring*
 inline constexpr std::size_t kOffPlayerStats                = player::kStats; // Player::Stats*
 inline constexpr std::size_t kOffPlayerTechs                = player::kTechs; // Player::Techs*
+inline constexpr std::size_t kOffPlayerEras                 = 0x738; // Player::Eras*
 inline constexpr std::size_t kOffPlayerGreatPeoplePts       = 0x740; // Player::GreatPeoplePoints*
 inline constexpr std::size_t kOffPlayerInfluence            = 0x748; // Player::Influence*
+inline constexpr std::size_t kOffPlayerWMDs                 = 0x758; // Player::WMDs*
 inline constexpr std::size_t kOffPlayerTreasury             = 0x780; // Player::Treasury*
+inline constexpr std::size_t kOffPlayerIsInitialized        = 0x83A; // uint8_t m_bInitialized
 inline constexpr std::size_t kOffTradeOutgoingCap           = 0x0A0; // int32_t m_iOutgoingRouteCapacity
 inline constexpr std::size_t kOffTreasuryGoldFixed          = 0x0A8; // int32_t (FixedPoint / 256)
 inline constexpr std::size_t kOffListHead                   = player::kListHead; // Linked list node* (node+0x00=T*, node+0x10=next)
@@ -351,15 +395,23 @@ inline constexpr std::size_t kOffCityBuildQueueAuto         = 0x10C0; // FAutoVa
 inline constexpr std::size_t kOffCityBuildQueue             = city::kBuildQueue; // embedded City::BuildQueue (kOffCityBuildQueueAuto + 0x10)
 inline constexpr std::size_t kOffCityCulturalIdentity       = 0x1630; // City::CulturalIdentity (embedded)
 inline constexpr std::size_t kOffCityCultLoyaltyFixed       = 0x0A8; // int32_t m_kLoyalty (FixedPoint / 256)
-inline constexpr std::size_t kOffCityOrigOwner              = 0x220; // int32_t m_eOriginalOwner
+inline constexpr std::size_t kOffCityOrigOwner              = 0x220; // int32_t m_eOwnerBeforeOccupation (for true original founder use kOffCityOrigFounder +0x0F0)
 inline constexpr std::size_t kOffCityJustConquered          = 0x2E0; // int32_t m_eJustConqueredFrom (-1 if none)
+inline constexpr std::size_t kOffCityPropertiesMap          = 0x1A0; // embedded Data::TypedVariantMap (FAutoVar at +0x190)
+inline constexpr std::size_t kOffCityIsOccupied             = 0x328; // uint8_t m_bOccupied
+inline constexpr std::size_t kOffCityNamePtr                = 0x8A0; // const char* (String::BasicT inside City::Instance)
 inline constexpr std::size_t kOffDistrictId                 = 0x0A0; // int32_t m_iID
 inline constexpr std::size_t kOffDistrictX                  = 0x0C0; // int32_t m_iX
 inline constexpr std::size_t kOffDistrictY                  = 0x0C4; // int32_t m_iY
+inline constexpr std::size_t kOffDistrictCityId             = 0x0D8; // int32_t m_iCityID
 inline constexpr std::size_t kOffDistrictType               = district::kType; // int32_t m_eType (0 = DISTRICT_CITY_CENTER)
+inline constexpr std::size_t kOffDistrictGarrisonDmg        = 0x318; // int32_t m_iGarrisonDamage
+inline constexpr std::size_t kOffDistrictOuterDmg           = 0x330; // int32_t m_iOuterDefensesDamage
+inline constexpr std::size_t kOffDistrictRemAttacks         = 0x360; // int32_t m_iRemainingAttacks
+inline constexpr std::size_t kOffDistrictIsPillaged         = 0x458; // uint8_t m_bPillaged
 inline constexpr std::size_t kOffBuildQueueFrontPtr         = 0x1D0; // BuildQueueEntry* m_pData (check m_iSize > 0 before reading)
 inline constexpr std::size_t kOffBuildQueueSize             = 0x1E0; // int32_t m_iSize (0 when empty)
-inline constexpr std::size_t kOffCityOrigFounder            = 0x0F0; // int32_t m_eOriginalFounder
+inline constexpr std::size_t kOffCityOrigFounder            = 0x0F0; // int32_t m_eOriginalOwner (original founder; read by Lua::ICity::lGetOriginalOwner)
 inline constexpr std::size_t kOffCityIsOrigCapital          = 0x298; // uint8_t m_bIsOriginalCapital
 inline constexpr std::size_t kOffCityJustRebelled           = 0x2F8; // int32_t m_eJustRebelled (-1 if none)
 inline constexpr std::size_t kOffCityPower                  = city::kPower; // embedded City::Power inside City::Instance (FAutoVariable at +0x1838)
@@ -455,6 +507,23 @@ inline constexpr std::size_t kOffUnitEspSiphonedGold        = 0x078; // int32_t 
 inline constexpr std::size_t kOffUnitEspStolenGwIdx         = 0x07C; // int32_t m_iStolenGreatWorkIndex inside Unit::Espionage
 inline constexpr std::size_t kOffUnitEspCounterCity         = 0x080; // uint8_t m_bCounterSpyEntireCity inside Unit::Espionage
 inline constexpr std::size_t kOffUnitEspIsEscaping          = 0x081; // uint8_t m_bEscaping inside Unit::Espionage
+inline constexpr std::size_t kOffUnitDefPtr                 = 0x098; // const Definition::Unit* inside Unit::Instance
+inline constexpr std::size_t kOffUnitOriginalOwner          = 0x140; // int32_t m_eOriginalOwner (PlayerTypes)
+inline constexpr std::size_t kOffUnitPropertiesMap          = 0x1F0; // embedded Data::TypedVariantMap inside Unit::Instance
+inline constexpr std::size_t kOffUnitIsEmbarked             = 0x2B8; // uint8_t m_bEmbarked
+inline constexpr std::size_t kOffUnitIsDelayedDeath         = 0x2E8; // uint8_t m_bDelayedDeath
+inline constexpr std::size_t kOffUnitOperationTimer         = 0x520; // int32_t m_iOperationTimer (>0 => IsBusy)
+inline constexpr std::size_t kOffUnitParkCharges            = 0x550; // int32_t m_iParkCharges
+inline constexpr std::size_t kOffUnitAirSlotMod             = 0x580; // int32_t m_iAirSlotModifier
+inline constexpr std::size_t kOffUnitDisasterCharges        = 0x5C8; // int32_t m_iDisasterCharges
+inline constexpr std::size_t kOffUnitAttackAfterMove        = 0x628; // uint8_t m_bCanAttackAfterMove
+inline constexpr std::size_t kOffUnitHasHiddenVis           = 0x700; // uint8_t m_bHasHiddenVisibility
+inline constexpr std::size_t kOffUnitHiddenVisForfeit       = 0x718; // uint8_t m_bHiddenVisibilityForfeit
+inline constexpr std::size_t kOffUnitExtraMoves             = 0x838; // int32_t m_iExtraMoves
+inline constexpr std::size_t kOffUnitAttackRange            = 0x880; // int32_t m_iAttackRange
+inline constexpr std::size_t kOffUnitReligionAutoVar        = 0x9E8; // FAutoVariable<Unit::Religion> (embedded value at +0x9F8)
+inline constexpr std::size_t kOffUnitPendingOpsCount        = 0xCE8; // int32_t pending operations count (!= 0 => HasPendingOperations)
+inline constexpr std::size_t kOffUnitHeroClassType          = 0xD08; // int32_t m_eHeroClassType (-1 if not Hero)
 
 // --- AI Controllers ---
 inline constexpr std::size_t kOffAiEspPlayer                = 0x098; // Player::Instance* inside AI::Espionage

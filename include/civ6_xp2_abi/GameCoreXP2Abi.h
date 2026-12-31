@@ -63,11 +63,14 @@ inline constexpr std::size_t kVtGetCityAttrs = 0x30;   // vtable byte offset for
 }  // namespace plot
 
 namespace city_attr {
-inline constexpr std::size_t kCityId      = 0x00C;  // int32_t owning city ID
-inline constexpr std::size_t kDistrictId  = 0x010;  // int32_t district ID on plot
-inline constexpr std::size_t kOwner       = 0x01C;  // int8_t owning player ID
-inline constexpr std::size_t kPoolStride  = 0x028;  // sizeof(CityAttributes pool slot)
-inline constexpr std::size_t kPoolDataOff = 0x008;  // payload offset inside pool slot
+inline constexpr std::size_t kWorkingCityId = 0x008;  // int32_t working city ID (-1 if unworked)
+inline constexpr std::size_t kCityId        = 0x00C;  // int32_t owning city ID
+inline constexpr std::size_t kDistrictId    = 0x010;  // int32_t district ID on plot
+inline constexpr std::size_t kValidDomains  = 0x014;  // int16_t valid domain bitmask
+inline constexpr std::size_t kOwner         = 0x01C;  // int8_t owning player ID
+inline constexpr std::size_t kWonderType    = 0x01E;  // int16_t wonder building type index (-1 if none)
+inline constexpr std::size_t kPoolStride    = 0x028;  // sizeof(CityAttributes pool slot)
+inline constexpr std::size_t kPoolDataOff   = 0x008;  // payload offset inside pool slot
 }  // namespace city_attr
 
 namespace player {

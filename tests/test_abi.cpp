@@ -1,5 +1,6 @@
 #include "civ6_xp2_abi/CivHash.h"
 #include "civ6_xp2_abi/GameCoreXP2Abi.h"
+#include "civ6_xp2_abi/GameCoreXP2HostAbi.h"
 #include "civ6_xp2_abi/GameCoreXP2Offsets.h"
 #include "civ6_xp2_abi/GameCoreXP2Rvas.h"
 
@@ -144,9 +145,12 @@ static_assert(civ6_xp2_abi::plot::kX == 0x028u);
 static_assert(civ6_xp2_abi::plot::kY == 0x02Au);
 static_assert(civ6_xp2_abi::plot::kAttrHandle == 0x04Eu);
 static_assert(civ6_xp2_abi::plot::kVtGetCityAttrs == 0x30u);
+static_assert(civ6_xp2_abi::city_attr::kWorkingCityId == 0x008u);
 static_assert(civ6_xp2_abi::city_attr::kCityId == 0x00Cu);
 static_assert(civ6_xp2_abi::city_attr::kDistrictId == 0x010u);
+static_assert(civ6_xp2_abi::city_attr::kValidDomains == 0x014u);
 static_assert(civ6_xp2_abi::city_attr::kOwner == 0x01Cu);
+static_assert(civ6_xp2_abi::city_attr::kWonderType == 0x01Eu);
 static_assert(civ6_xp2_abi::city_attr::kPoolStride == 0x028u);
 static_assert(civ6_xp2_abi::city_attr::kPoolDataOff == 0x008u);
 static_assert(civ6_xp2_abi::player::kId == 0x0D8u);
@@ -390,6 +394,83 @@ static_assert(civ6_xp2_abi::offsets::kOffTradeRouteTraderUnitId == 0x00Cu);
 static_assert(civ6_xp2_abi::offsets::kOffGameErasCurrentEra == 0x0B8u);
 static_assert(civ6_xp2_abi::offsets::kOffGameErasCurrentEraStart == 0x0D0u);
 static_assert(civ6_xp2_abi::offsets::kOffGameErasNextCountdown == 0x0E8u);
+
+// Verify newly promoted Plot, Map, City, District, Unit, Player, Game offsets & RVAs.
+static_assert(civ6_xp2_abi::offsets::kOffPlotAreaPtr == 0x008u);
+static_assert(civ6_xp2_abi::offsets::kOffPlotRiverEFlow == 0x034u);
+static_assert(civ6_xp2_abi::offsets::kOffPlotRiverSEFlow == 0x035u);
+static_assert(civ6_xp2_abi::offsets::kOffPlotRiverSWFlow == 0x036u);
+static_assert(civ6_xp2_abi::offsets::kOffPlotRiverCrossingMask == 0x038u);
+static_assert(civ6_xp2_abi::offsets::kOffPlotCliffCrossingMask == 0x039u);
+static_assert(civ6_xp2_abi::offsets::kPlotFlagHills == 0x01u);
+static_assert(civ6_xp2_abi::offsets::kPlotFlagNEOfRiver == 0x10u);
+static_assert(civ6_xp2_abi::offsets::kPlotFlagWOfRiver == 0x20u);
+static_assert(civ6_xp2_abi::offsets::kPlotFlagNWOfRiver == 0x40u);
+static_assert(civ6_xp2_abi::offsets::kOffPlotResourceCount == 0x042u);
+static_assert(civ6_xp2_abi::offsets::kOffPlotImprovementOwner == 0x046u);
+static_assert(civ6_xp2_abi::offsets::kOffPlotCachedAppeal == 0x04Au);
+static_assert(civ6_xp2_abi::offsets::kOffPlotUnitCount == 0x04Cu);
+static_assert(civ6_xp2_abi::offsets::kOffCityAttrWorkingCityId == civ6_xp2_abi::city_attr::kWorkingCityId);
+static_assert(civ6_xp2_abi::offsets::kOffCityAttrValidDomains == civ6_xp2_abi::city_attr::kValidDomains);
+static_assert(civ6_xp2_abi::offsets::kOffCityAttrWonderType == civ6_xp2_abi::city_attr::kWonderType);
+static_assert(civ6_xp2_abi::offsets::kOffMapLandPlotCount == 0x100u);
+static_assert(civ6_xp2_abi::offsets::kOffMapValuesPtr == 0x280u);
+static_assert(civ6_xp2_abi::offsets::kOffCityIsOccupied == 0x328u);
+static_assert(civ6_xp2_abi::offsets::kOffCityNamePtr == 0x8A0u);
+static_assert(civ6_xp2_abi::offsets::kOffDistrictCityId == 0x0D8u);
+static_assert(civ6_xp2_abi::offsets::kOffDistrictIsPillaged == 0x458u);
+static_assert(civ6_xp2_abi::offsets::kOffUnitDefPtr == 0x098u);
+static_assert(civ6_xp2_abi::offsets::kOffUnitIsEmbarked == 0x2B8u);
+static_assert(civ6_xp2_abi::offsets::kOffUnitHeroClassType == 0xD08u);
+static_assert(civ6_xp2_abi::offsets::kOffPlayerEras == 0x738u);
+static_assert(civ6_xp2_abi::offsets::kOffPlayerWMDs == 0x758u);
+static_assert(civ6_xp2_abi::offsets::kOffGameMap == 0x248u);
+static_assert(civ6_xp2_abi::offsets::kOffGameInitialized == 0x2A4u);
+static_assert(civ6_xp2_abi::rva::kAlignedFree == civ6_xp2_abi::rva::kFiraxisFree);
+static_assert(civ6_xp2_abi::rva::kPlotIsHills == 0x060220u);
+static_assert(civ6_xp2_abi::rva::kPlotGetYield == 0x05F6D0u);
+static_assert(civ6_xp2_abi::rva::kUnitCanMove == 0x3A1EB0u);
+static_assert(civ6_xp2_abi::rva::kDllCreateGameContext == 0x752D90u);
+static_assert(civ6_xp2_abi::rva::kDllDestroyGameContext == 0x752DA0u);
+static_assert(civ6_xp2_abi::rva::kVtblExportsGame == 0xA10F48u);
+static_assert(civ6_xp2_abi::rva::kVtblMemoryIStream == 0xABFFA0u);
+static_assert(civ6_xp2_abi::rva::kAutoplaySetActive == 0x042690u);
+static_assert(civ6_xp2_abi::rva::kTypedVariantMapRead == 0x99E7B0u);
+static_assert(civ6_xp2_abi::rva::kMemoryBufferGrowToFit == 0x991BA0u);
+static_assert(civ6_xp2_abi::rva::kMemoryBufferGrowToFitAlign == 0x991AE0u);
+
+// Verify opt-in Host & Serialization ABI (GameCoreXP2HostAbi.h).
+static_assert(std::is_trivially_copyable_v<civ6_xp2_abi::host::Guid>);
+static_assert(std::is_trivially_copyable_v<civ6_xp2_abi::host::MemoryBuffer>);
+static_assert(std::is_trivially_copyable_v<civ6_xp2_abi::host::FastDelegate1MemBuf>);
+static_assert(std::is_trivially_copyable_v<civ6_xp2_abi::host::StreamReadRequest>);
+static_assert(std::is_trivially_copyable_v<civ6_xp2_abi::host::MemoryStreamHeader>);
+static_assert(std::is_trivially_copyable_v<civ6_xp2_abi::host::TempHeap>);
+static_assert(civ6_xp2_abi::host::context_vtbl::kSlotCount == 80u);
+static_assert(civ6_xp2_abi::host::context_vtbl::kLoad == 46u);
+static_assert(civ6_xp2_abi::host::context_vtbl::kQueueMessage == 70u);
+static_assert(civ6_xp2_abi::host::game_vtbl::kSlotCount == 41u);
+static_assert(civ6_xp2_abi::host::game_vtbl::kUpdate == 6u);
+static_assert(civ6_xp2_abi::host::game_vtbl::kGetCurrentTurn == 29u);
+static_assert(civ6_xp2_abi::host::istream_vtbl::kSlotCount == 12u);
+static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kSlotCount == 46u);
+static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kIsMainThread == 12u);
+static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kGetGameplayDbPath == 39u);
+static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kGetConfigurationDbPath == 40u);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::ActionTypes::EndTurn) == 0x2CC9A6B5u);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::ActionTypes::UnreadyTurn) == 0xBDAB643Du);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::ActionTypes::Retire) == 0xF14E497Eu);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::host::SlotStatus::Computer) == 1);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::host::SlotStatus::Taken) == 3);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::host::DirectionTypes::Count) == 6);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::host::FlowDirectionTypes::Count) == 6);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::TurnPhaseTypes::Simultaneous) == 0x9AABB6BFu);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::TurnPhaseTypes::SinglePlayer) == 0x2A45183Du);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::VariantValueType::TypedVariantMap) == 10u);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::EndTurnBlockingTypes::Units) == 0x0169297Fu);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::EndTurnBlockingTypes::Production) == 0xE162694Fu);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::EndTurnBlockingTypes::Research) == 0xEEF11BF9u);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::EndTurnBlockingTypes::WorldCongressSession) == 0xB8251565u);
 
 int Check(bool cond, const char* msg) {
     if (!cond) {
