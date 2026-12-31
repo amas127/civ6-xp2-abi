@@ -1,0 +1,15 @@
+[package]
+name = "symdb-extract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Fast Linux-native PE32+ x86-64 symbol extractor emitting canonical civ6-symdb/1.0 JSON"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+iced-x86 = "1.21"
+msvc-demangler = "0.10"
+pelite = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"

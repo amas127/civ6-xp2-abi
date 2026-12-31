@@ -1,0 +1,321 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://civ6-xp2-abi.local/schemas/symdb-overlay.schema.json",
+  "title": "Civ VI SymDB Overlay & Resolver Manifest v1.0",
+  "description": "Curated overlay merged on top of an extracted civ6-symdb/1.0 file by tools/symdb_merge.py.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema"],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "pattern": "^civ6-symdb-overlay/1\\.[0-9]+$"
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "module_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+        "game_version": { "type": "string" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "binary": {
+      "type": "object",
+      "description": "Optional partial override for binary metadata (e.g., sha256, game_version, sections).",
+      "additionalProperties": false,
+      "properties": {
+        "module_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+        "module": { "type": "string", "minLength": 1 },
+        "game_version": { "type": "string" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "pe_timestamp": { "type": "integer", "minimum": 0 },
+        "dependencies": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "sections": { "type": "array", "items": { "$ref": "symdb.schema.json#/$defs/section" } }
+      }
+    },
+    "strings": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Optional interned string pool for str_refs inside this overlay; automatically merged/remapped into base strings[] by symdb_merge.py."
+    },
+    "types": {
+      "type": "object",
+      "propertyNames": { "$ref": "symdb.schema.json#/$defs/type_key" },
+      "additionalProperties": { "$ref": "#/$defs/type_patch" }
+    },
+    "functions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/function_patch" }
+    },
+    "vtables": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/vtable_patch" }
+    },
+    "globals": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/global_patch" }
+    }
+  },
+  "$defs": {
+    "match_selector": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "mangled": { "type": "string", "minLength": 1 }
+      }
+    },
+    "expect_count": {
+      "oneOf": [
+        { "type": "integer", "minimum": 1 },
+        {
+          "type": "array",
+          "prefixItems": [
+            { "type": "integer", "minimum": 1 },
+            { "type": "integer", "minimum": 1 }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        }
+      ]
+    },
+    "resolver": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "name"],
+          "properties": {
+            "kind": { "const": "export" },
+            "name": { "type": "string", "minLength": 1 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "vtable", "slot"],
+          "properties": {
+            "kind": { "const": "vtable_slot" },
+            "vtable": { "type": "string", "minLength": 1 },
+            "this_offset": { "type": "integer", "minimum": 0 },
+            "slot": { "type": "integer", "minimum": 0 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "value"],
+          "properties": {
+            "kind": { "const": "string_xref" },
+            "value": { "type": "string", "minLength": 1 },
+            "expect": { "$ref": "#/$defs/expect_count" },
+            "size_range": {
+              "type": "array",
+              "prefixItems": [
+                { "type": "integer", "minimum": 0 },
+                { "type": "integer", "minimum": 0 }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "from", "call_index"],
+          "properties": {
+            "kind": { "const": "call_xref" },
+            "from": {
+              "oneOf": [
+                { "type": "integer", "minimum": 0 },
+                { "type": "string", "minLength": 1 }
+              ]
+            },
+            "call_index": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "0-based direct E8 or indirect FF /2 call ordinal inside from."
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "section", "bytes"],
+          "properties": {
+            "kind": { "const": "pattern" },
+            "section": { "type": "string", "minLength": 1 },
+            "bytes": {
+              "type": "string",
+              "pattern": "^([0-9A-Fa-f]{2}|\\?\\?)( ([0-9A-Fa-f]{2}|\\?\\?))*$"
+            },
+            "offset": {
+              "type": "integer",
+              "description": "Signed byte delta from match start to target RVA (or to rel32 displacement when deref=='rel32')."
+            },
+            "deref": {
+              "type": ["string", "null"],
+              "enum": ["rel32", null],
+              "description": "When 'rel32': target = read_i32_le(match_rva + offset) + match_rva + offset + 4."
+            },
+            "expect": { "$ref": "#/$defs/expect_count" }
+          }
+        }
+      ]
+    },
+    "function_patch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rva": { "$ref": "symdb.schema.json#/$defs/rva" },
+        "match": { "$ref": "#/$defs/match_selector" },
+        "optional": { "type": "boolean" },
+        "delete": { "type": "boolean" },
+        "size": { "type": "integer", "minimum": 0 },
+        "name": { "type": "string", "minLength": 1 },
+        "named": { "type": "boolean" },
+        "source": { "$ref": "symdb.schema.json#/$defs/source" },
+        "confidence": { "$ref": "symdb.schema.json#/$defs/confidence" },
+        "mangled": { "type": ["string", "null"] },
+        "aliases": { "type": ["array", "null"], "items": { "$ref": "symdb.schema.json#/$defs/alias" } },
+        "aliases_mode": { "type": "string", "enum": ["union", "replace"] },
+        "role": { "type": ["string", "null"], "enum": ["normal", "thunk", "adjustor", "vtordisp", "import_thunk", "purecall", null] },
+        "target_rva": { "type": ["integer", "null"], "minimum": 0 },
+        "this_adj": { "type": ["integer", "null"] },
+        "chunks": { "type": ["array", "null"], "items": { "$ref": "symdb.schema.json#/$defs/chunk" } },
+        "abi": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "symdb.schema.json#/$defs/function_abi" }
+          ]
+        },
+        "hook": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "symdb.schema.json#/$defs/hook_info" }
+          ]
+        },
+        "external": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "symdb.schema.json#/$defs/external_ref" }
+          ]
+        },
+        "str_refs": { "type": ["array", "null"], "items": { "type": "integer", "minimum": 0 } },
+        "resolvers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/resolver" }
+        }
+      }
+    },
+    "vtable_slot_patch": {
+      "oneOf": [
+        { "$ref": "symdb.schema.json#/$defs/vtable_slot" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["index", "delete"],
+          "properties": {
+            "index": { "type": "integer", "minimum": 0 },
+            "delete": { "const": true }
+          }
+        }
+      ]
+    },
+    "vtable_patch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rva": { "$ref": "symdb.schema.json#/$defs/rva" },
+        "match": { "$ref": "#/$defs/match_selector" },
+        "optional": { "type": "boolean" },
+        "delete": { "type": "boolean" },
+        "name": { "type": "string", "minLength": 1 },
+        "mangled": { "type": ["string", "null"] },
+        "owner_type": { "type": ["string", "null"] },
+        "this_offset": { "type": ["integer", "null"], "minimum": 0 },
+        "rtti_col_rva": { "type": ["integer", "null"], "minimum": 0 },
+        "source": { "$ref": "symdb.schema.json#/$defs/source" },
+        "confidence": { "$ref": "symdb.schema.json#/$defs/confidence" },
+        "slots_mode": { "type": "string", "enum": ["by_index", "replace"] },
+        "slots": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/vtable_slot_patch" }
+        },
+        "resolvers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/resolver" }
+        }
+      }
+    },
+    "global_patch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rva": { "$ref": "symdb.schema.json#/$defs/rva" },
+        "match": { "$ref": "#/$defs/match_selector" },
+        "optional": { "type": "boolean" },
+        "delete": { "type": "boolean" },
+        "name": { "type": "string", "minLength": 1 },
+        "mangled": { "type": ["string", "null"] },
+        "kind": { "type": "string", "enum": ["data", "guid", "iat", "delay_iat", "tls", "rtti", "const"] },
+        "size": { "type": ["integer", "null"], "minimum": 1 },
+        "type": { "type": ["string", "null"] },
+        "external": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "symdb.schema.json#/$defs/external_ref" }
+          ]
+        },
+        "source": { "$ref": "symdb.schema.json#/$defs/source" },
+        "confidence": { "$ref": "symdb.schema.json#/$defs/confidence" },
+        "resolvers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/resolver" }
+        }
+      }
+    },
+    "field_patch": {
+      "oneOf": [
+        { "$ref": "symdb.schema.json#/$defs/struct_field" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["offset", "delete"],
+          "properties": {
+            "offset": { "type": "integer", "minimum": 0 },
+            "delete": { "const": true }
+          }
+        }
+      ]
+    },
+    "type_patch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "delete": { "type": "boolean" },
+        "kind": { "type": "string", "enum": ["struct", "class", "union", "enum"] },
+        "display": { "type": ["string", "null"] },
+        "size": { "type": ["integer", "null"], "minimum": 0 },
+        "align": { "type": ["integer", "null"], "minimum": 1 },
+        "trivially_copyable": { "type": ["boolean", "null"] },
+        "trivially_destructible": { "type": ["boolean", "null"] },
+        "bases": { "type": ["array", "null"], "items": { "$ref": "symdb.schema.json#/$defs/struct_base" } },
+        "fields_mode": { "type": "string", "enum": ["by_offset", "replace"] },
+        "fields": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/field_patch" }
+        },
+        "underlying": { "$ref": "symdb.schema.json#/$defs/int_primitive" },
+        "values": {
+          "type": ["object", "null"],
+          "additionalProperties": { "type": "integer" }
+        }
+      }
+    }
+  }
+}

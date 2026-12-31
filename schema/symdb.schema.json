@@ -1,0 +1,384 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://civ6-xp2-abi.local/schemas/symdb.schema.json",
+  "title": "Civ VI SymDB v1.0",
+  "description": "Clean-room, self-contained single-binary symbol database contract (civ6-symdb/1.0).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "binary", "strings", "types", "functions", "vtables", "globals"],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "pattern": "^civ6-symdb/1\\.[0-9]+$",
+      "description": "Contract schema identifier and major.minor version."
+    },
+    "content_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Optional SHA-256 over canonical JSON payload excluding content_sha256."
+    },
+    "binary": {
+      "$ref": "#/$defs/binary"
+    },
+    "strings": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Interned string pool referenced by 0-based integer indices in functions[].str_refs."
+    },
+    "types": {
+      "type": "object",
+      "description": "Sparse map of type_key -> struct/enum definition. Keys must be valid C++ scoped identifiers without template angle brackets or reserved grammar keywords.",
+      "propertyNames": {
+        "$ref": "#/$defs/type_key"
+      },
+      "additionalProperties": {
+        "oneOf": [
+          { "$ref": "#/$defs/struct_type" },
+          { "$ref": "#/$defs/enum_type" }
+        ]
+      }
+    },
+    "functions": {
+      "type": "array",
+      "description": "Sorted ascending by rva; unique rva per entry (ICF-folded duplicates belong in aliases[]).",
+      "items": { "$ref": "#/$defs/function" }
+    },
+    "vtables": {
+      "type": "array",
+      "description": "Sorted ascending by rva; unique rva per entry.",
+      "items": { "$ref": "#/$defs/vtable" }
+    },
+    "globals": {
+      "type": "array",
+      "description": "Sparse list of named globals/singletons/GUIDs/IAT/TLS entries; sorted ascending by rva; unique rva.",
+      "items": { "$ref": "#/$defs/global" }
+    }
+  },
+  "$defs": {
+    "confidence": {
+      "type": "string",
+      "enum": ["auto", "inferred", "verified"]
+    },
+    "source": {
+      "type": "string",
+      "enum": ["pdata", "export", "import", "rtti", "disasm", "pdb", "ghidra", "ida", "binja", "bindiff", "lua", "legacy_v4", "manual"]
+    },
+    "type_key": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)*$",
+      "not": {
+        "enum": [
+          "void", "bool",
+          "i8", "i16", "i32", "i64",
+          "u8", "u16", "u32", "u64",
+          "f32", "f64", "m128", "unknown",
+          "ptr", "ref", "array"
+        ]
+      }
+    },
+    "type_expr": {
+      "type": "string",
+      "minLength": 1,
+      "description": "LL(1) grammar: prim | type_key | ptr<T> | ref<T> | array<T,N> (validated by symdb_check.py SYM004)."
+    },
+    "int_primitive": {
+      "type": "string",
+      "enum": ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"]
+    },
+    "rva": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "rva", "vsize", "perms"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "rva": { "$ref": "#/$defs/rva" },
+        "vsize": { "type": "integer", "minimum": 1 },
+        "perms": {
+          "type": "string",
+          "pattern": "^[r-][w-][x-]$"
+        }
+      }
+    },
+    "binary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["module_id", "module", "arch", "abi", "size_of_image"],
+      "properties": {
+        "module_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]*$"
+        },
+        "module": { "type": "string", "minLength": 1 },
+        "game_version": { "type": "string" },
+        "arch": { "type": "string", "enum": ["x86_64"] },
+        "abi": { "type": "string", "enum": ["msvc_x64"] },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "size_of_image": { "type": "integer", "minimum": 1 },
+        "pe_timestamp": { "type": "integer", "minimum": 0 },
+        "pdata_count": { "type": "integer", "minimum": 0 },
+        "dependencies": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "sections": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/section" }
+        }
+      }
+    },
+    "external_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["module", "symbol"],
+      "properties": {
+        "module": { "type": "string", "minLength": 1 },
+        "symbol": { "type": "string", "minLength": 1 }
+      }
+    },
+    "alias": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "mangled": { "type": ["string", "null"] },
+        "source": { "$ref": "#/$defs/source" }
+      }
+    },
+    "chunk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rva", "size", "kind"],
+      "properties": {
+        "rva": { "$ref": "#/$defs/rva" },
+        "size": { "type": "integer", "minimum": 1 },
+        "kind": { "type": "string", "enum": ["cold", "funclet", "chained"] }
+      }
+    },
+    "abi_param": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "kind", "type"],
+      "properties": {
+        "role": { "type": "string", "enum": ["this", "sret", "arg"] },
+        "kind": { "type": "string", "enum": ["ptr", "int", "float", "udt"] },
+        "type": { "$ref": "#/$defs/type_expr" },
+        "pass": { "type": "string", "enum": ["reg_gpr", "reg_xmm", "stack", "by_hidden_ptr"] },
+        "stack_offset": { "type": "integer", "minimum": 32 }
+      }
+    },
+    "function_abi": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cc", "this", "sret", "ret", "params"],
+      "properties": {
+        "cc": { "type": "string", "enum": ["win64", "vectorcall"] },
+        "this": { "type": "boolean" },
+        "sret": { "type": "boolean" },
+        "variadic": { "type": "boolean" },
+        "confidence": { "$ref": "#/$defs/confidence" },
+        "ret": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "type"],
+          "properties": {
+            "kind": { "type": "string", "enum": ["void", "int", "float", "ptr", "sret"] },
+            "type": { "$ref": "#/$defs/type_expr" }
+          }
+        },
+        "params": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/abi_param" }
+        }
+      }
+    },
+    "hook_info": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reloc_bytes", "safe"],
+      "properties": {
+        "reloc_bytes": { "type": "integer", "minimum": 0 },
+        "branch_in_prolog": { "type": "boolean" },
+        "rip_rel_offsets": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 }
+        },
+        "safe": { "type": "boolean" }
+      }
+    },
+    "function": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rva", "size", "name", "named", "source", "confidence"],
+      "properties": {
+        "rva": { "$ref": "#/$defs/rva" },
+        "size": { "type": "integer", "minimum": 0 },
+        "name": { "type": "string", "minLength": 1 },
+        "named": { "type": "boolean" },
+        "source": { "$ref": "#/$defs/source" },
+        "confidence": { "$ref": "#/$defs/confidence" },
+        "mangled": { "type": "string" },
+        "aliases": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/alias" }
+        },
+        "role": {
+          "type": "string",
+          "enum": ["normal", "thunk", "adjustor", "vtordisp", "import_thunk", "purecall"]
+        },
+        "target_rva": { "$ref": "#/$defs/rva" },
+        "this_adj": { "type": "integer" },
+        "chunks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/chunk" }
+        },
+        "abi": { "$ref": "#/$defs/function_abi" },
+        "hook": { "$ref": "#/$defs/hook_info" },
+        "external": { "$ref": "#/$defs/external_ref" },
+        "str_refs": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "vtable_slot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["index", "rva"],
+      "properties": {
+        "index": { "type": "integer", "minimum": 0 },
+        "rva": { "$ref": "#/$defs/rva" },
+        "kind": {
+          "type": "string",
+          "enum": ["normal", "purecall", "adjustor", "vtordisp", "deleting_dtor"]
+        },
+        "allow_unlisted": {
+          "type": "boolean",
+          "description": "Slot-level suppression for SYM006 when targeting a known non-.pdata leaf/thunk."
+        }
+      }
+    },
+    "vtable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rva", "name", "source", "confidence", "slots"],
+      "properties": {
+        "rva": { "$ref": "#/$defs/rva" },
+        "name": { "type": "string", "minLength": 1 },
+        "mangled": { "type": "string" },
+        "owner_type": { "$ref": "#/$defs/type_key" },
+        "this_offset": { "type": "integer", "minimum": 0 },
+        "rtti_col_rva": { "$ref": "#/$defs/rva" },
+        "source": { "$ref": "#/$defs/source" },
+        "confidence": { "$ref": "#/$defs/confidence" },
+        "slots": {
+          "type": "array",
+          "description": "Sorted ascending by index; unique index.",
+          "items": { "$ref": "#/$defs/vtable_slot" }
+        }
+      }
+    },
+    "global": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rva", "name", "kind", "source", "confidence"],
+      "properties": {
+        "rva": { "$ref": "#/$defs/rva" },
+        "name": { "type": "string", "minLength": 1 },
+        "mangled": { "type": "string" },
+        "kind": {
+          "type": "string",
+          "enum": ["data", "guid", "iat", "delay_iat", "tls", "rtti", "const"]
+        },
+        "size": { "type": "integer", "minimum": 1 },
+        "type": { "$ref": "#/$defs/type_expr" },
+        "external": { "$ref": "#/$defs/external_ref" },
+        "source": { "$ref": "#/$defs/source" },
+        "confidence": { "$ref": "#/$defs/confidence" }
+      }
+    },
+    "struct_base": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "offset"],
+      "properties": {
+        "type": { "$ref": "#/$defs/type_key" },
+        "offset": { "type": "integer", "minimum": 0 },
+        "virtual": { "type": "boolean" },
+        "vbptr_offset": { "type": "integer", "minimum": 0 },
+        "vbtable_index": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "struct_field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "offset", "type"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "offset": { "type": "integer", "minimum": 0 },
+        "type": { "$ref": "#/$defs/type_expr" },
+        "size": { "type": "integer", "minimum": 1 },
+        "bits": {
+          "type": "object",
+          "description": "Named bit masks (hex string e.g. '0x08' or int) or bitfield descriptors.",
+          "additionalProperties": {
+            "oneOf": [
+              { "type": "integer", "minimum": 1 },
+              { "type": "string", "pattern": "^0x[0-9a-fA-F]+$" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["bit_offset", "bit_width"],
+                "properties": {
+                  "bit_offset": { "type": "integer", "minimum": 0 },
+                  "bit_width": { "type": "integer", "minimum": 1 },
+                  "signed": { "type": "boolean" }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "struct_type": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "fields"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["struct", "class", "union"] },
+        "display": { "type": "string" },
+        "size": { "type": "integer", "minimum": 0 },
+        "align": { "type": "integer", "minimum": 1 },
+        "trivially_copyable": { "type": "boolean" },
+        "trivially_destructible": { "type": "boolean" },
+        "bases": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/struct_base" }
+        },
+        "fields": {
+          "type": "array",
+          "description": "Sorted ascending by offset.",
+          "items": { "$ref": "#/$defs/struct_field" }
+        }
+      }
+    },
+    "enum_type": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "underlying"],
+      "properties": {
+        "kind": { "type": "string", "const": "enum" },
+        "display": { "type": "string" },
+        "underlying": { "$ref": "#/$defs/int_primitive" },
+        "values": {
+          "type": "object",
+          "additionalProperties": { "type": "integer" }
+        }
+      }
+    }
+  }
+}

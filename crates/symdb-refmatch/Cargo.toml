@@ -1,0 +1,15 @@
+[package]
+name = "symdb-refmatch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cross-compiler reference matcher (Linux ELF -> Windows civ6-symdb/1.0 inferred overlay)"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+cpp_demangle = "0.4"
+gimli = "0.31"
+iced-x86 = "1.21"
+object = "0.36"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
