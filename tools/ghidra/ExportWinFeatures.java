@@ -200,11 +200,18 @@ public class ExportWinFeatures extends GhidraScript {
                     if (tgtRva <= 0) break;
                     Address tgtAddr = currentProgram.getImageBase().add(tgtRva);
                     if (!isExec(mem, tgtAddr)) break;
-                    // Slot 0 must hit a known function entry to filter non-vtable data pointers.
-                    if (i == 0 && !knownFuncRvas.contains(tgtRva)) break;
+                    // Reject targets landing in the interior of a known function (not at its entry).
+                    Function containing = fnMgr.getFunctionContaining(tgtAddr);
+                    if (containing != null && !containing.getEntryPoint().equals(tgtAddr)) break;
                     slots.add(tgtRva);
                 }
                 if (slots.isEmpty()) continue;
+                // Require at least 1 known function entry OR >= 2 valid executable slots.
+                boolean hasKnown = false;
+                for (long sRva : slots) {
+                    if (knownFuncRvas.contains(sRva)) { hasKnown = true; break; }
+                }
+                if (!hasKnown && slots.size() < 2) continue;
 
                 vtblCount++;
                 totalSlots += slots.size();

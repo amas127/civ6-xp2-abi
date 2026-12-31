@@ -1,9 +1,11 @@
 mod disasm;
+mod lua;
 mod model;
 mod rtti;
 
 use clap::{Parser, ValueEnum};
 use disasm::{run_disasm_pass, HookMode};
+use lua::extract_lua_bindings;
 use model::{
     find_section, hex_lower, AliasEntry, BinaryInfo, ChunkEntry, ExternalRef, FunctionEntry,
     GlobalEntry, SectionInfo, SymDb,
@@ -60,6 +62,14 @@ struct Args {
     /// Which functions receive prologue hook-safety analysis
     #[arg(long, value_enum, default_value_t = CliHookMode::Named)]
     hook_info: CliHookMode,
+
+    /// Optional output path for verified Windows Lua C-closure bindings overlay (civ6-symdb-overlay/1.0)
+    #[arg(long)]
+    lua_overlay: Option<PathBuf>,
+
+    /// Optional symdb/overlay JSON supplying caller names (e.g. PushMethods/RegisterMembers) to scope Lua bindings
+    #[arg(long)]
+    caller_names: Option<PathBuf>,
 
     /// Pretty-print output JSON (larger file)
     #[arg(long)]
@@ -401,6 +411,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &mut vtables,
         args.hook_info.into(),
     );
+
+    // --- Optional Pass 6: Windows Lua C-closure binding overlay (hks_pushnamedcclosure) ---
+    if let Some(ref lua_out) = args.lua_overlay {
+        let mut caller_hints: HashMap<u32, String> = HashMap::new();
+        if let Some(ref hints_path) = args.caller_names {
+            let val: serde_json::Value = serde_json::from_str(&fs::read_to_string(hints_path)?)?;
+            if let Some(arr) = val.get("functions").and_then(|v| v.as_array()) {
+                for item in arr {
+                    if let (Some(r), Some(n)) = (
+                        item.get("rva").and_then(|v| v.as_u64()),
+                        item.get("name").and_then(|v| v.as_str()),
+                    ) {
+                        if item.get("named").and_then(|v| v.as_bool()).unwrap_or(true) {
+                            caller_hints.insert(r as u32, n.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        let (lua_overlay, lua_stats) = extract_lua_bindings(
+            pe,
+            &sections,
+            image_base,
+            &iat_map,
+            &funcs_by_rva,
+            &caller_hints,
+            &module_id,
+            &bin_sha256,
+        );
+        if let Some(parent) = lua_out.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+        fs::write(lua_out, format!("{}\n", serde_json::to_string_pretty(&lua_overlay)?))?;
+        println!(
+            "symdb-extract (lua): wrote {} | call_sites={} unique_closures={} callers={}",
+            lua_out.display(),
+            lua_stats.call_sites,
+            lua_stats.unique_closures,
+            lua_stats.callers_with_bindings,
+        );
+    }
 
     // --- Assemble & Finalize ---
     let mut symdb = SymDb {

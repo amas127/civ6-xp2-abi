@@ -490,12 +490,16 @@ class SymEntry:
     kind: str
     demangled: str
     mangled: str
+    abi: Optional[Dict[str, object]] = None
+    confidence: str = "verified"
 
 
 @dataclass
 class SymDb:
     by_rva: Dict[int, List[SymEntry]]
     base_size_of_image: Optional[int]
+    schema: str = "legacy-v4"
+    types: Dict[str, Dict[str, object]] = field(default_factory=dict)
 
     def functions_at(self, rva: int) -> List[SymEntry]:
         return [e for e in self.by_rva.get(rva, []) if e.kind == "function"]
@@ -504,9 +508,114 @@ class SymDb:
         return [e for e in self.by_rva.get(rva, []) if e.kind == "vtable"]
 
 
+def _sig_from_symdb_abi(abi: Dict[str, object], demangled: str) -> MsvcSignature:
+    """Convert an explicit civ6-symdb/1.0 `abi` object into an exact MsvcSignature (sret_ambiguous=False)."""
+    has_this = bool(abi.get("this", False))
+    has_sret = bool(abi.get("sret", False))
+    ret_obj = abi.get("ret", {})
+    ret_kind = ret_obj.get("kind", "int") if isinstance(ret_obj, dict) else "int"
+    raw_params = abi.get("params", [])
+    explicit_params: List[MsvcParam] = []
+    kind_to_raw = {"ptr": "PEAX", "float": "M", "udt": "VUDT@@", "int": "H"}
+    if isinstance(raw_params, list):
+        for p in raw_params:
+            if not isinstance(p, dict):
+                continue
+            role = p.get("role", "arg")
+            if role in ("this", "sret"):
+                continue
+            pkind = str(p.get("kind", "int"))
+            explicit_params.append(
+                MsvcParam(raw=kind_to_raw.get(pkind, "H"), is_float=(pkind == "float"))
+            )
+    return MsvcSignature(
+        mangled=f"abi:{demangled}",
+        has_this=has_this,
+        has_sret=has_sret,
+        sret_ambiguous=False,
+        return_is_float=(ret_kind == "float"),
+        return_is_void=(ret_kind == "void"),
+        return_is_class_or_struct=(ret_kind == "sret"),
+        params=explicit_params,
+    )
+
+
+def _entry_signature(entry: SymEntry) -> Optional[MsvcSignature]:
+    """Resolve ABI signature from explicit civ6-symdb/1.0 `abi` first, falling back to MSVC `mangled`."""
+    if entry.abi is not None:
+        return _sig_from_symdb_abi(entry.abi, entry.demangled)
+    if entry.mangled:
+        return parse_msvc_mangled(entry.mangled)
+    return None
+
+
 def load_symdb(path: pathlib.Path) -> SymDb:
     data = json.loads(path.read_text(encoding="utf-8"))
     by_rva: Dict[int, List[SymEntry]] = {}
+
+    schema_val = data.get("schema")
+    if isinstance(schema_val, str) and schema_val.startswith("civ6-symdb/1."):
+        binary = data.get("binary", {})
+        img_sz = binary.get("size_of_image") if isinstance(binary, dict) else None
+        base_size = int(img_sz) if img_sz is not None else None
+
+        for fn in data.get("functions", []):
+            rva = int(fn["rva"])
+            abi = fn.get("abi") if isinstance(fn.get("abi"), dict) else None
+            conf = str(fn.get("confidence", "auto"))
+            entry = SymEntry(
+                rva=rva,
+                kind="function",
+                demangled=str(fn.get("name", "")),
+                mangled=str(fn.get("mangled", "")),
+                abi=abi,
+                confidence=conf,
+            )
+            by_rva.setdefault(rva, []).append(entry)
+            for al in fn.get("aliases", []):
+                if isinstance(al, dict) and al.get("name"):
+                    by_rva[rva].append(
+                        SymEntry(
+                            rva=rva,
+                            kind="function",
+                            demangled=str(al["name"]),
+                            mangled=str(al.get("mangled") or ""),
+                            abi=abi,
+                            confidence=conf,
+                        )
+                    )
+
+        for vt in data.get("vtables", []):
+            rva = int(vt["rva"])
+            by_rva.setdefault(rva, []).append(
+                SymEntry(
+                    rva=rva,
+                    kind="vtable",
+                    demangled=str(vt.get("name", "")),
+                    mangled=str(vt.get("mangled", "")),
+                    confidence=str(vt.get("confidence", "auto")),
+                )
+            )
+
+        for gl in data.get("globals", []):
+            rva = int(gl["rva"])
+            by_rva.setdefault(rva, []).append(
+                SymEntry(
+                    rva=rva,
+                    kind="global",
+                    demangled=str(gl.get("name", "")),
+                    mangled=str(gl.get("mangled", "")),
+                    confidence=str(gl.get("confidence", "auto")),
+                )
+            )
+
+        return SymDb(
+            by_rva=by_rva,
+            base_size_of_image=base_size,
+            schema=schema_val,
+            types=data.get("types", {}) if isinstance(data.get("types"), dict) else {},
+        )
+
     for sym in data.get("symbols", []):
         rva_val = sym["rva"]
         rva = int(rva_val, 16) if isinstance(rva_val, str) else int(rva_val)
@@ -944,10 +1053,10 @@ def check_profiler_targets(
         # 2. Verify generic 4-arg integer trampoline compatibility (unless custom signature flag is set)
         if "PathSig" not in flags:
             for f in funcs:
-                if not f.mangled:
+                if f.abi is None and not f.mangled:
                     continue
                 try:
-                    sig = parse_msvc_mangled(f.mangled)
+                    sig = _entry_signature(f)
                 except MsvcMangleParseError:
                     continue
                 if sig is None:
@@ -955,12 +1064,12 @@ def check_profiler_targets(
                 if sig.return_is_float or any(sig.abi_param_is_float()):
                     errors.append(
                         f"[ProfilerTargets] probe #{idx} ({name}) at 0x{rva:x} uses floating-point ABI "
-                        f"but is registered as a generic integer-only probe ({f.mangled})"
+                        f"but is registered as a generic integer-only probe ({sig.mangled})"
                     )
                 if sig.expected_abi_arg_count > 4:
                     errors.append(
                         f"[ProfilerTargets] probe #{idx} ({name}) at 0x{rva:x} takes "
-                        f"{sig.expected_abi_arg_count} ABI args (>4) without custom signature flag ({f.mangled})"
+                        f"{sig.expected_abi_arg_count} ABI args (>4) without custom signature flag ({sig.mangled})"
                     )
                 break
 
@@ -991,15 +1100,15 @@ def check_module_detours(
             )
             continue
 
-        mangled_funcs = [f for f in funcs if f.mangled]
-        if not mangled_funcs:
+        sig_funcs = [f for f in funcs if f.abi is not None or f.mangled]
+        if not sig_funcs:
             continue
 
-        # A COMDAT-folded RVA may have multiple mangled symbols; pass if any symbol matches.
+        # A COMDAT-folded RVA may have multiple symbols; pass if any symbol matches.
         parsed_sigs: List[Tuple[SymEntry, MsvcSignature]] = []
-        for f in mangled_funcs:
+        for f in sig_funcs:
             try:
-                sig = parse_msvc_mangled(f.mangled)
+                sig = _entry_signature(f)
             except MsvcMangleParseError as exc:
                 errors.append(
                     f"[ModuleDetours] {cpp.name}: failed to parse MSVC mangled symbol for kP_{pid} "
@@ -1280,13 +1389,13 @@ def check_rva_detours(
             if not funcs:
                 errors.append(f"[RvaDetours] {cpp.name}: {rname} (0x{rva:x}) is not a function in symdb")
                 continue
-            mangled_funcs = [f for f in funcs if f.mangled]
-            if not mangled_funcs:
+            sig_funcs = [f for f in funcs if f.abi is not None or f.mangled]
+            if not sig_funcs:
                 continue
             parsed_sigs: List[Tuple[SymEntry, MsvcSignature]] = []
-            for f in mangled_funcs:
+            for f in sig_funcs:
                 try:
-                    sig = parse_msvc_mangled(f.mangled)
+                    sig = _entry_signature(f)
                 except MsvcMangleParseError as exc:
                     errors.append(
                         f"[RvaDetours] {cpp.name}: failed to parse MSVC mangled symbol for {rname} (0x{rva:x}): {exc}"
@@ -1462,9 +1571,12 @@ def _parse_rva_doc_sigs_impl(
         if not m:
             continue
         name, comment = m.group(1), m.group(2).strip()
-        # Strip optional leading `[TAG]` prefixes (e.g. `[SRET]`) and inline `/* ... */` comments.
-        comment_clean = re.sub(r"^(?:\[[^\]]+\]\s*)+", "", comment)
+        # Strip optional leading `Qualified::Name: ` prefix, `[TAG]` prefixes (e.g. `[SRET]`),
+        # inline `/* ... */` comments, and return-value notes like `ValidationResult (1 == VALID) (Args...)`.
+        comment_clean = re.sub(r"^[A-Za-z_][A-Za-z0-9_:~]*:\s+", "", comment)
+        comment_clean = re.sub(r"^(?:\[[^\]]+\]\s*)+", "", comment_clean)
         comment_clean = re.sub(r"/\*.*?\*/", "", comment_clean)
+        comment_clean = re.sub(r"\([^)]*(?:==|!=|<=|>=)[^)]*\)\s*(?=\()", "", comment_clean)
         cm = re.match(r"^([A-Za-z0-9_:<>\s\*&]+?)\s*\(([^)]*)\)", comment_clean)
         if not cm:
             continue
@@ -1526,8 +1638,8 @@ def check_rva_callsites(
                     f"[RvaCallsites] {cpp.name}:{line_no}: {rname} (0x{rva:x}) is not a function in symdb"
                 )
                 continue
-            mangled_funcs = [f for f in funcs if f.mangled]
-            if not mangled_funcs:
+            sig_funcs = [f for f in funcs if f.abi is not None or f.mangled]
+            if not sig_funcs:
                 # Fallback: validate unmangled symdb functions against verified header signature comments.
                 if doc_sigs and rname in doc_sigs:
                     doc_checked += 1
@@ -1555,9 +1667,9 @@ def check_rva_callsites(
                         )
                 continue
             parsed_sigs: List[Tuple[SymEntry, MsvcSignature]] = []
-            for f in mangled_funcs:
+            for f in sig_funcs:
                 try:
-                    sig = parse_msvc_mangled(f.mangled)
+                    sig = _entry_signature(f)
                 except MsvcMangleParseError as exc:
                     errors.append(
                         f"[RvaCallsites] {cpp.name}:{line_no}: failed to parse MSVC mangled symbol "
@@ -1924,7 +2036,8 @@ def run_self_tests() -> int:
             "inline constexpr std::uintptr_t kCalcTemp     = 0x10200;\n"
             "inline constexpr std::uintptr_t kCalcYield    = 0x10300;\n"
             "inline constexpr std::uintptr_t kAssignDo     = 0x10400;\n"
-            "inline constexpr std::uintptr_t kNumRes       = 0x10500; // int32_t (const Player::Techs*, bool bIncludeRepeatables)\n",
+            "inline constexpr std::uintptr_t kNumRes       = 0x10500; // int32_t (const Player::Techs*, bool bIncludeRepeatables)\n"
+            "inline constexpr std::uintptr_t kDealValid    = 0x10500; // ValidationResult (1 == VALID) (const Deal*, void* out)\n",
             encoding="utf-8",
         )
         good_cs_dir = tmp / "callsites_good"
@@ -1946,6 +2059,8 @@ def run_self_tests() -> int:
             "    reinterpret_cast<FnVoid>(gcBase + rva::kDoTurn)(p, true);\n"
             "    using FnUnmangled = int32_t (CIV6_XP2_ABI_CALL*)(const void*, bool);\n"
             "    (void)reinterpret_cast<FnUnmangled>(gcBase + rva::kNumRes)(t, false);\n"
+            "    using FnDealValid = int32_t (CIV6_XP2_ABI_CALL*)(const void*, void*);\n"
+            "    (void)reinterpret_cast<FnDealValid>(gcBase + rva::kDealValid)(t, p);\n"
             "}\n",
             encoding="utf-8",
         )
@@ -2073,7 +2188,84 @@ def run_self_tests() -> int:
             print(f"SELF-TEST FAIL: unmangled dropped-arg callsite returned {rc19}, expected 1", file=sys.stderr)
             return 1
 
-    print("check_symdb_contracts.py self-tests PASSED (20/20 cases: baseline + wrappers + rva-detours + rva-callsites + unmangled fallback + negative contract checks)")
+        # Test 19-21: Native civ6-symdb/1.0 loading + explicit ABI (unmangled!) positive & negative checks.
+        v1_symdb = {
+            "schema": "civ6-symdb/1.0",
+            "binary": {
+                "module_id": "example_v1",
+                "module": "Example.dll",
+                "arch": "x86_64",
+                "abi": "msvc_x64",
+                "size_of_image": 0x200000,
+            },
+            "strings": [],
+            "types": {},
+            "functions": [
+                {
+                    "rva": 0x10200,
+                    "size": 32,
+                    "name": "Example::Weather::CalcTempDelta",
+                    "named": True,
+                    "source": "manual",
+                    "confidence": "verified",
+                    "abi": {
+                        "cc": "win64",
+                        "this": True,
+                        "sret": False,
+                        "confidence": "verified",
+                        "ret": {"kind": "float", "type": "f32"},
+                        "params": [
+                            {"role": "this", "kind": "ptr", "type": "ptr<unknown>"},
+                            {"role": "arg", "kind": "int", "type": "i32"},
+                        ],
+                    },
+                },
+            ],
+            "vtables": [
+                {
+                    "rva": 0x180000,
+                    "name": "Example::City::Queue::vftable",
+                    "source": "rtti",
+                    "confidence": "verified",
+                    "slots": [{"index": 0, "rva": 0x10200}],
+                },
+            ],
+            "globals": [],
+        }
+        v1_path = tmp / "synthetic_v1.symdb.json"
+        v1_path.write_text(json.dumps(v1_symdb), encoding="utf-8")
+
+        v1_rvas = tmp / "Rvas_v1.h"
+        v1_rvas.write_text(
+            "inline constexpr std::uintptr_t kCalcTemp = 0x10200;\n"
+            "inline constexpr std::uintptr_t kVtblQueue = 0x180000;\n",
+            encoding="utf-8",
+        )
+        v1_good_cs = tmp / "V1GoodCall.cpp"
+        v1_good_cs.write_text(
+            "void f(uintptr_t gcBase, void* w) {\n"
+            "    using Fn = float (CIV6_XP2_ABI_CALL*)(void*, int32_t);\n"
+            "    (void)reinterpret_cast<Fn>(gcBase + rva::kCalcTemp)(w, 0);\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        if run_checks(symdb_path=v1_path, rvas_header=v1_rvas, rva_callsites=[v1_good_cs], quiet=True) != 0:
+            print("SELF-TEST FAIL: valid civ6-symdb/1.0 explicit ABI callsite failed", file=sys.stderr)
+            return 1
+
+        v1_bad_cs = tmp / "V1BadCall.cpp"
+        v1_bad_cs.write_text(
+            "void f(uintptr_t gcBase, void* w) {\n"
+            "    using Fn = int32_t (CIV6_XP2_ABI_CALL*)(void*, int32_t);\n"
+            "    (void)reinterpret_cast<Fn>(gcBase + rva::kCalcTemp)(w, 0);\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        if run_checks(symdb_path=v1_path, rvas_header=v1_rvas, rva_callsites=[v1_bad_cs], quiet=True) != 1:
+            print("SELF-TEST FAIL: mismatched civ6-symdb/1.0 explicit ABI float return passed unexpectedly", file=sys.stderr)
+            return 1
+
+    print("check_symdb_contracts.py self-tests PASSED (22/22 cases: legacy v4 + native civ6-symdb/1.0 explicit ABI + negative contract checks)")
     return 0
 
 

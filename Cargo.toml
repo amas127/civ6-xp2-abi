@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/symdb-extract",
     "crates/symdb-refmatch",
+    "crates/symdb-idb",
 ]
 
 [workspace.package]

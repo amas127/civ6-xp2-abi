@@ -350,3 +350,91 @@ pub fn extract_dwarf_catalog(
         enums,
     })
 }
+
+/// Maps `basename.cpp` (lowercased) -> list of `(linux_fn_addr, min_line, max_line)`
+/// extracted from `.debug_line` for every known Linux function range `(addr, end)`.
+pub fn extract_dwarf_file_lines(
+    elf_bytes: &[u8],
+    linux_func_ranges: &[(u64, u64)], // sorted by start addr: (begin, end)
+) -> Result<HashMap<String, Vec<(u64, u32, u32)>>, Box<dyn std::error::Error>> {
+    let file = object::File::parse(elf_bytes)?;
+    let load_section = |id: gimli::SectionId| -> Result<Reader<'_>, gimli::Error> {
+        let data = file
+            .section_by_name(id.name())
+            .and_then(|s| s.data().ok())
+            .unwrap_or(&[]);
+        Ok(EndianSlice::new(data, LittleEndian))
+    };
+    let dwarf = Dwarf::load(&load_section)?;
+
+    // (fn_addr, file_basename_lower) -> (min_line, max_line)
+    let mut fn_file_lines: HashMap<(u64, String), (u32, u32)> = HashMap::new();
+
+    let mut units = dwarf.units();
+    while let Some(header) = units.next()? {
+        let unit = dwarf.unit(header)?;
+        let Some(ref program) = unit.line_program else {
+            continue;
+        };
+        let lp_header = program.header();
+        // Pre-resolve file index -> lowercased basename (only for .cpp/.c/.inl files)
+        let mut file_names: HashMap<u64, String> = HashMap::new();
+        for (idx, fe) in lp_header.file_names().iter().enumerate() {
+            // DWARF v4 file indices are 1-based; DWARF v5 are 0-based.
+            let file_idx = if lp_header.version() >= 5 {
+                idx as u64
+            } else {
+                (idx + 1) as u64
+            };
+            if let Ok(name_attr) = dwarf.attr_string(&unit, fe.path_name()) {
+                let s = name_attr.to_string_lossy();
+                let base = s.rsplit(['/', '\\']).next().unwrap_or(s.as_ref());
+                if base.ends_with(".cpp") || base.ends_with(".c") || base.ends_with(".inl") {
+                    file_names.insert(file_idx, base.to_ascii_lowercase());
+                }
+            }
+        }
+        if file_names.is_empty() {
+            continue;
+        }
+
+        let mut rows = program.clone().rows();
+        while let Ok(Some((_, row))) = rows.next_row() {
+            if row.end_sequence() {
+                continue;
+            }
+            let Some(line_nz) = row.line() else {
+                continue;
+            };
+            let line = line_nz.get() as u32;
+            let Some(fname) = file_names.get(&row.file_index()) else {
+                continue;
+            };
+            let addr = row.address();
+            // Binary search containing Linux function range
+            let idx = linux_func_ranges.partition_point(|r| r.0 <= addr);
+            if idx == 0 {
+                continue;
+            }
+            let (f_begin, f_end) = linux_func_ranges[idx - 1];
+            if addr >= f_begin && addr < f_end {
+                fn_file_lines
+                    .entry((f_begin, fname.clone()))
+                    .and_modify(|e| {
+                        e.0 = e.0.min(line);
+                        e.1 = e.1.max(line);
+                    })
+                    .or_insert((line, line));
+            }
+        }
+    }
+
+    let mut by_file: HashMap<String, Vec<(u64, u32, u32)>> = HashMap::new();
+    for ((fn_addr, fname), (min_l, max_l)) in fn_file_lines {
+        by_file.entry(fname).or_default().push((fn_addr, min_l, max_l));
+    }
+    for v in by_file.values_mut() {
+        v.sort_by_key(|x| (x.1, x.0));
+    }
+    Ok(by_file)
+}

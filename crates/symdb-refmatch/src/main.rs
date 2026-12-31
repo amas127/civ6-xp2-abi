@@ -1,10 +1,12 @@
 mod dwarf;
+mod release_bridge;
 
 use clap::Parser;
 use cpp_demangle::{DemangleOptions, Symbol as CppSymbol};
-use dwarf::extract_dwarf_catalog;
+use dwarf::{extract_dwarf_catalog, extract_dwarf_file_lines};
 use iced_x86::{Decoder, DecoderOptions, FlowControl, Mnemonic, OpKind};
 use object::{Object, ObjectSection, ObjectSymbol, RelocationTarget, SectionFlags, SymbolKind};
+use release_bridge::{index_windows_pe, match_release_to_final};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -28,6 +30,18 @@ struct Args {
     /// Optional Windows call-graph + imm32 + vtables features JSON (from ExportWinFeatures.java)
     #[arg(long)]
     win_features: Option<PathBuf>,
+
+    /// Optional verified Windows overlay (e.g. Lua C-closure bindings) used as 1-to-1 exact-name seed anchors
+    #[arg(long)]
+    seed_overlay: Option<PathBuf>,
+
+    /// Optional Windows FinalRelease PE DLL (used together with --win-release-dll for same-build MSVC bridging)
+    #[arg(long)]
+    win_final_dll: Option<PathBuf>,
+
+    /// Optional Windows Release PE DLL (same build with extra .cpp asserts/line numbers bridged into FinalRelease)
+    #[arg(long)]
+    win_release_dll: Option<PathBuf>,
 
     /// Output path for civ6-symdb-overlay/1.0 JSON (all entries confidence="inferred")
     #[arg(short, long)]
@@ -69,6 +83,7 @@ struct WinBinaryIn {
 struct WinFuncIn {
     rva: u32,
     size: u32,
+    name: String,
     confidence: String,
     #[serde(default)]
     str_refs: Vec<usize>,
@@ -198,15 +213,16 @@ struct LinuxFunc {
 struct LinuxVtable {
     id: usize,
     class_name: String, // e.g. "GameCore::City::Instance::vftable"
-    sub_index: usize,   // 0 = primary, 1+ = secondary multiple-inheritance sub-vtable
     slots: Vec<u64>,    // target Linux function addresses (0 for pure/unknown)
 }
 
 struct WinFunc {
     size: u32,
+    name: String,
     is_verified: bool,
     strings: HashSet<String>,
     imm32: HashSet<u32>,
+    file_lines: Vec<(String, u32, bool)>, // (basename.cpp, line, from_release_bridge)
     callees: Vec<u32>,
     callers: Vec<u32>,
 }
@@ -468,6 +484,40 @@ fn extract_linux_elf(
 
     let known_addrs: HashSet<u64> = funcs.keys().copied().collect();
 
+    // Build .plt / .plt.got -> target function address map so PIC shared-library calls resolve!
+    let mut plt_to_func: HashMap<u64, u64> = HashMap::new();
+    for plt_sec_name in &[".plt", ".plt.got"] {
+        if let Some(sec) = file.section_by_name(plt_sec_name) {
+            let base = sec.address();
+            if let Ok(data) = sec.data() {
+                if data.len() >= 6 {
+                    let mut pos = 0usize;
+                    while pos + 6 <= data.len() {
+                        if data[pos] == 0xFF && data[pos + 1] == 0x25 {
+                            let disp = i32::from_le_bytes([
+                                data[pos + 2],
+                                data[pos + 3],
+                                data[pos + 4],
+                                data[pos + 5],
+                            ]);
+                            let insn_addr = base + pos as u64;
+                            let got_addr = (insn_addr as i64 + 6 + disp as i64) as u64;
+                            if let Some(&target_fn) = reloc_targets.get(&got_addr) {
+                                if known_addrs.contains(&target_fn) {
+                                    plt_to_func.insert(insn_addr, target_fn);
+                                }
+                            }
+                            pos += 6;
+                            continue;
+                        }
+                        pos += 1;
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("  Resolved {} .plt/.plt.got stubs to internal Linux functions", plt_to_func.len());
+
     // Parse _ZTV* symbols into primary + secondary sub-vtables.
     let mut linux_vtables: Vec<LinuxVtable> = Vec::new();
     for (&vt_addr, (vt_size, raw_ztv)) in &ztv_syms {
@@ -508,7 +558,6 @@ fn extract_linux_elf(
                 linux_vtables.push(LinuxVtable {
                     id,
                     class_name: name,
-                    sub_index: sub_idx,
                     slots: std::mem::take(&mut cur_slots),
                 });
                 sub_idx += 1;
@@ -525,7 +574,6 @@ fn extract_linux_elf(
             linux_vtables.push(LinuxVtable {
                 id,
                 class_name: name,
-                sub_index: sub_idx,
                 slots: cur_slots,
             });
         }
@@ -560,14 +608,16 @@ fn extract_linux_elf(
 
             match insn.flow_control() {
                 FlowControl::Call => {
-                    let tgt = insn.near_branch_target();
+                    let raw_tgt = insn.near_branch_target();
+                    let tgt = plt_to_func.get(&raw_tgt).copied().unwrap_or(raw_tgt);
                     if tgt != addr && known_addrs.contains(&tgt) && seen_callees.insert(tgt) {
                         func.callees.push(tgt);
                         edges.push((addr, tgt));
                     }
                 }
                 FlowControl::UnconditionalBranch => {
-                    let tgt = insn.near_branch_target();
+                    let raw_tgt = insn.near_branch_target();
+                    let tgt = plt_to_func.get(&raw_tgt).copied().unwrap_or(raw_tgt);
                     if (tgt < addr || tgt >= fn_end)
                         && tgt != addr
                         && known_addrs.contains(&tgt)
@@ -584,6 +634,26 @@ fn extract_linux_elf(
                 && matches!(insn.mnemonic(), Mnemonic::Lea | Mnemonic::Mov)
             {
                 let target = insn.ip_rel_memory_address();
+                // Resolve GOT function-pointer loads (e.g. Lua BasicLuaMethod passing &Class::Method)
+                if insn.mnemonic() == Mnemonic::Mov {
+                    if let Some(&fn_ptr) = reloc_targets.get(&target) {
+                        if fn_ptr != addr
+                            && known_addrs.contains(&fn_ptr)
+                            && seen_callees.insert(fn_ptr)
+                        {
+                            func.callees.push(fn_ptr);
+                            edges.push((addr, fn_ptr));
+                        }
+                    }
+                } else if insn.mnemonic() == Mnemonic::Lea
+                    && target != addr
+                    && known_addrs.contains(&target)
+                    && seen_callees.insert(target)
+                {
+                    func.callees.push(target);
+                    edges.push((addr, target));
+                }
+
                 let s_opt = if let Some(cached) = str_cache.get(&target) {
                     cached.clone()
                 } else {
@@ -750,9 +820,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             wf.rva,
             WinFunc {
                 size: wf.size,
+                name: wf.name.clone(),
                 is_verified: wf.confidence == "verified",
                 strings: sset,
                 imm32: HashSet::new(),
+                file_lines: Vec::new(),
                 callees: Vec::new(),
                 callers: Vec::new(),
             },
@@ -800,12 +872,98 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         win_vtables.len(),
     );
 
+    // --- Optional Same-Build Windows Release.dll <-> FinalRelease.dll Bridge ---
+    let mut dwarf_by_file: HashMap<String, Vec<(u64, u32, u32)>> = HashMap::new();
+    if let (Some(ref fin_path), Some(ref rel_path)) = (&args.win_final_dll, &args.win_release_dll) {
+        let tb = Instant::now();
+        let fin_bytes = fs::read(fin_path)?;
+        let rel_bytes = fs::read(rel_path)?;
+        let fin_pe = index_windows_pe(&fin_bytes)?;
+        let rel_pe = index_windows_pe(&rel_bytes)?;
+        let (fin_to_rel, br_stats) = match_release_to_final(&rel_pe, &fin_pe);
+        let release_bridge_matched = fin_to_rel.len();
+
+        let mut fl_from_fin = 0usize;
+        let mut fl_from_rel = 0usize;
+        for (&f_rva, f_feat) in &fin_pe.funcs {
+            if let Some(wf) = win_funcs.get_mut(&f_rva) {
+                for (fc, ln) in &f_feat.file_lines {
+                    wf.file_lines.push((fc.clone(), *ln, false));
+                    fl_from_fin += 1;
+                }
+            }
+        }
+        for (&f_rva, &r_rva) in &fin_to_rel {
+            if let (Some(wf), Some(rf)) = (win_funcs.get_mut(&f_rva), rel_pe.funcs.get(&r_rva)) {
+                for (fc, ln) in &rf.file_lines {
+                    wf.file_lines.push((fc.clone(), *ln, true));
+                    fl_from_rel += 1;
+                }
+            }
+        }
+
+        // Build Linux DWARF .debug_line index for (file.cpp, line) -> Linux function lookup.
+        let mut linux_ranges: Vec<(u64, u64)> = linux_funcs
+            .iter()
+            .map(|(&addr, f)| (addr, addr.saturating_add(f.size)))
+            .collect();
+        linux_ranges.sort_unstable_by_key(|r| r.0);
+        dwarf_by_file = extract_dwarf_file_lines(&elf_bytes, &linux_ranges)?;
+
+        eprintln!(
+            "  Release<->FinalRelease bridge in {:.2}s: matched={} {:?} | file:line sites (fin={}, rel={}) | DWARF files={}",
+            tb.elapsed().as_secs_f64(),
+            release_bridge_matched,
+            br_stats,
+            fl_from_fin,
+            fl_from_rel,
+            dwarf_by_file.len(),
+        );
+    }
+
     let mut st = MatchState {
         w_to_l: BTreeMap::new(),
         l_to_w: HashMap::new(),
         match_records: BTreeMap::new(),
         summary: BTreeMap::new(),
     };
+
+    // --- Stage 0: Optional Verified Seed Overlay (exact-name 1-to-1 anchoring, e.g. Windows Lua C-closures) ---
+    if let Some(ref seed_path) = args.seed_overlay {
+        let seed_val: serde_json::Value = serde_json::from_str(&fs::read_to_string(seed_path)?)?;
+        let mut l_by_name: HashMap<&str, Vec<u64>> = HashMap::new();
+        for (&addr, lf) in &linux_funcs {
+            l_by_name.entry(lf.clean_name.as_str()).or_default().push(addr);
+        }
+        let mut seeded = 0usize;
+        if let Some(arr) = seed_val.get("functions").and_then(|v| v.as_array()) {
+            for item in arr {
+                let (Some(rva), Some(name)) = (
+                    item.get("rva").and_then(|v| v.as_u64()).and_then(|v| u32::try_from(v).ok()),
+                    item.get("name").and_then(|v| v.as_str()),
+                ) else {
+                    continue;
+                };
+                if !win_funcs.contains_key(&rva) {
+                    continue;
+                }
+                if let Some(l_list) = l_by_name.get(name) {
+                    if l_list.len() == 1 {
+                        if st.commit(
+                            &linux_funcs,
+                            rva,
+                            l_list[0],
+                            "seed_exact_name",
+                            format!("seed={}", name),
+                        ) {
+                            seeded += 1;
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("  Seeded {} exact-name anchors from {}", seeded, seed_path.display());
+    }
 
     // --- Stage 1: Unique String 1-to-1 Anchor ---
     {
@@ -939,6 +1097,84 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             {
                 st.commit(&linux_funcs, w_rva, l_addr, "unique_imm32", format!("imm32=0x{:08X}", imm));
             }
+        }
+    }
+
+    // --- Stage 3.5: DWARF (file.cpp, line_number) Anchor via Release.dll & FinalRelease.dll asserts ---
+    if !dwarf_by_file.is_empty() {
+        let mut w_votes: HashMap<u32, HashMap<u64, (usize, bool, String)>> = HashMap::new();
+        let mut l_votes: HashMap<u64, HashSet<u32>> = HashMap::new();
+
+        for (&w_rva, wf) in &win_funcs {
+            if st.w_to_l.contains_key(&w_rva) || wf.file_lines.is_empty() {
+                continue;
+            }
+            for (fname, wline, from_rel) in &wf.file_lines {
+                let Some(lin_entries) = dwarf_by_file.get(fname) else {
+                    continue;
+                };
+                // Prefer exact containment [min_line..=max_line]; fallback to unique hit within +/- 15 lines.
+                let mut exact_hits: Vec<u64> = Vec::new();
+                let mut near_hits: Vec<(u32, u64)> = Vec::new();
+                for &(l_addr, min_l, max_l) in lin_entries {
+                    if st.l_to_w.contains_key(&l_addr) {
+                        continue;
+                    }
+                    let Some(lf) = linux_funcs.get(&l_addr) else { continue };
+                    if is_runtime_or_boilerplate(&lf.clean_name, &lf.mangled) {
+                        continue;
+                    }
+                    if !size_compatible(lf.size, wf.size) || strings_contradict(&lf.strings, &wf.strings) {
+                        continue;
+                    }
+                    if *wline >= min_l && *wline <= max_l {
+                        exact_hits.push(l_addr);
+                    } else {
+                        let dist = if *wline < min_l { min_l - *wline } else { *wline - max_l };
+                        if dist <= 15 {
+                            near_hits.push((dist, l_addr));
+                        }
+                    }
+                }
+                let chosen = if exact_hits.len() == 1 {
+                    Some((exact_hits[0], format!("{}:{} (exact)", fname, wline)))
+                } else if exact_hits.is_empty() && near_hits.len() == 1 {
+                    Some((near_hits[0].1, format!("{}:{} (near+/-{})", fname, wline, near_hits[0].0)))
+                } else {
+                    None
+                };
+                if let Some((l_addr, ev)) = chosen {
+                    w_votes
+                        .entry(w_rva)
+                        .or_default()
+                        .entry(l_addr)
+                        .and_modify(|e| {
+                            e.0 += 1;
+                            e.1 = e.1 || *from_rel;
+                        })
+                        .or_insert((1, *from_rel, ev));
+                    l_votes.entry(l_addr).or_default().insert(w_rva);
+                }
+            }
+        }
+
+        let mut fl_cands: Vec<(u32, u64, bool, String)> = Vec::new();
+        for (w_rva, lmap) in &w_votes {
+            if lmap.len() == 1 {
+                let (&l_addr, &(_, from_rel, ref ev)) = lmap.iter().next().unwrap();
+                if l_votes.get(&l_addr).is_some_and(|ws| ws.len() == 1) {
+                    fl_cands.push((*w_rva, l_addr, from_rel, ev.clone()));
+                }
+            }
+        }
+        fl_cands.sort_by_key(|x| x.0);
+        for (w_rva, l_addr, from_rel, ev) in fl_cands {
+            let meth = if from_rel {
+                "release_dwarf_fileline"
+            } else {
+                "final_dwarf_fileline"
+            };
+            st.commit(&linux_funcs, w_rva, l_addr, meth, ev);
         }
     }
 
@@ -1190,46 +1426,107 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
-        // 4C. Unique 1-to-1 unmatched callee or caller on an already-matched parent (filtering boilerplate).
+        // 4C. Non-boilerplate 1-to-1 callee/caller propagation (filters out HavokScript/Lua helper hubs with fan-in > 25!).
+        let is_win_boilerplate = |rva: u32| -> bool {
+            let Some(f) = win_funcs.get(&rva) else { return true };
+            f.callers.len() > 25
+                || f.name.contains("HAVOKSCRIPT")
+                || f.name.starts_with("hks")
+                || f.name.starts_with("lua_")
+        };
+        let is_lin_boilerplate = |addr: u64| -> bool {
+            let Some(f) = linux_funcs.get(&addr) else { return true };
+            f.callers.len() > 25
+                || is_runtime_or_boilerplate(&f.clean_name, &f.mangled)
+                || f.clean_name.contains("LuaSupport::")
+                || f.clean_name.starts_with("hks")
+                || f.clean_name.starts_with("lua_")
+        };
+
         let mut w_1to1: HashMap<u32, BTreeSet<u64>> = HashMap::new();
         let mut l_1to1: HashMap<u64, BTreeSet<u32>> = HashMap::new();
-        let mut evidence_1to1: HashMap<(u32, u64), String> = HashMap::new();
+        let mut evidence_1to1: HashMap<(u32, u64), (&'static str, String)> = HashMap::new();
 
         for (&w_p, &l_p) in &st.w_to_l {
             let wp = &win_funcs[&w_p];
             let lp = &linux_funcs[&l_p];
 
-            let wu_c: Vec<u32> = wp.callees.iter().copied().filter(|c| !st.w_to_l.contains_key(c)).collect();
-            let lu_c: Vec<u64> = lp.callees.iter().copied().filter(|c| !st.l_to_w.contains_key(c)).collect();
-            if wu_c.len() == 1 && lu_c.len() == 1 && wp.callees.len().abs_diff(lp.callees.len()) <= 2 {
-                let (wc, lc) = (wu_c[0], lu_c[0]);
-                let (wf, lf) = (&win_funcs[&wc], &linux_funcs[&lc]);
-                if !is_runtime_or_boilerplate(&lf.clean_name, &lf.mangled)
-                    && size_compatible(lf.size, wf.size)
-                    && !strings_contradict(&lf.strings, &wf.strings)
-                {
-                    w_1to1.entry(wc).or_default().insert(lc);
-                    l_1to1.entry(lc).or_default().insert(wc);
-                    evidence_1to1
-                        .entry((wc, lc))
-                        .or_insert_with(|| format!("round={},unique_callee_of=0x{:X}", round + 1, w_p));
+            let wu_c: Vec<u32> = wp
+                .callees
+                .iter()
+                .copied()
+                .filter(|&c| !st.w_to_l.contains_key(&c) && !is_win_boilerplate(c))
+                .collect();
+            let lu_c: Vec<u64> = lp
+                .callees
+                .iter()
+                .copied()
+                .filter(|&c| !st.l_to_w.contains_key(&c) && !is_lin_boilerplate(c))
+                .collect();
+
+            // Special high-precision case: Lua wrapper `...::lMethodName` calling a single non-boilerplate Windows
+            // target and a Linux callee whose method name matches `MethodName`!
+            if wu_c.len() == 1 && !lu_c.is_empty() {
+                if let Some((_, short_name)) = lp.clean_name.rsplit_once("::") {
+                    if let Some(stem) = short_name.strip_prefix('l').filter(|s| s.len() >= 4 && s.as_bytes()[0].is_ascii_uppercase()) {
+                        let suffix = format!("::{}", stem);
+                        let stem_hits: Vec<u64> = lu_c
+                            .iter()
+                            .copied()
+                            .filter(|&lc| linux_funcs.get(&lc).is_some_and(|f| f.clean_name.ends_with(&suffix)))
+                            .collect();
+                        if stem_hits.len() == 1 {
+                            let (wc, lc) = (wu_c[0], stem_hits[0]);
+                            let (wf, lf) = (&win_funcs[&wc], &linux_funcs[&lc]);
+                            if size_compatible(lf.size, wf.size) && !strings_contradict(&lf.strings, &wf.strings) {
+                                w_1to1.entry(wc).or_default().insert(lc);
+                                l_1to1.entry(lc).or_default().insert(wc);
+                                evidence_1to1.insert(
+                                    (wc, lc),
+                                    ("lua_wrapper_target", format!("round={},wrapper={}->{}", round + 1, lp.clean_name, stem)),
+                                );
+                                continue;
+                            }
+                        }
+                    }
                 }
             }
 
-            let wu_p: Vec<u32> = wp.callers.iter().copied().filter(|c| !st.w_to_l.contains_key(c)).collect();
-            let lu_p: Vec<u64> = lp.callers.iter().copied().filter(|c| !st.l_to_w.contains_key(c)).collect();
-            if wu_p.len() == 1 && lu_p.len() == 1 && wp.callers.len().abs_diff(lp.callers.len()) <= 2 {
-                let (wc, lc) = (wu_p[0], lu_p[0]);
+            if wu_c.len() == 1 && lu_c.len() == 1 {
+                let (wc, lc) = (wu_c[0], lu_c[0]);
                 let (wf, lf) = (&win_funcs[&wc], &linux_funcs[&lc]);
-                if !is_runtime_or_boilerplate(&lf.clean_name, &lf.mangled)
-                    && size_compatible(lf.size, wf.size)
-                    && !strings_contradict(&lf.strings, &wf.strings)
+                if size_compatible(lf.size, wf.size) && !strings_contradict(&lf.strings, &wf.strings)
                 {
                     w_1to1.entry(wc).or_default().insert(lc);
                     l_1to1.entry(lc).or_default().insert(wc);
                     evidence_1to1
                         .entry((wc, lc))
-                        .or_insert_with(|| format!("round={},unique_caller_of=0x{:X}", round + 1, w_p));
+                        .or_insert_with(|| ("callgraph_unique_1to1", format!("round={},unique_callee_of=0x{:X}", round + 1, w_p)));
+                }
+            }
+
+            let wu_p: Vec<u32> = wp
+                .callers
+                .iter()
+                .copied()
+                .filter(|&c| !st.w_to_l.contains_key(&c) && !is_win_boilerplate(c))
+                .collect();
+            let lu_p: Vec<u64> = lp
+                .callers
+                .iter()
+                .copied()
+                .filter(|&c| !st.l_to_w.contains_key(&c) && !is_lin_boilerplate(c))
+                .collect();
+            if wu_p.len() == 1 && lu_p.len() == 1 && wp.callers.len().abs_diff(lp.callers.len()) <= 2 {
+                let (wc, lc) = (wu_p[0], lu_p[0]);
+                let (wf, lf) = (&win_funcs[&wc], &linux_funcs[&lc]);
+                if size_compatible(lf.size, wf.size) && !strings_contradict(&lf.strings, &wf.strings)
+                {
+                    w_1to1.entry(wc).or_default().insert(lc);
+                    l_1to1.entry(lc).or_default().insert(wc);
+                    evidence_1to1
+                        .entry((wc, lc))
+                        .or_insert_with(|| ("callgraph_unique_1to1", format!("round={},unique_caller_of=0x{:X}", round + 1, w_p)));
                 }
             }
         }
@@ -1245,8 +1542,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         single_cands.sort_unstable();
         for (wc, lc) in single_cands {
-            let ev = evidence_1to1.remove(&(wc, lc)).unwrap_or_default();
-            if st.commit(&linux_funcs, wc, lc, "callgraph_unique_1to1", ev) {
+            let (meth, ev) = evidence_1to1
+                .remove(&(wc, lc))
+                .unwrap_or(("callgraph_unique_1to1", String::new()));
+            if st.commit(&linux_funcs, wc, lc, meth, ev) {
                 added_fns += 1;
             }
         }
@@ -1267,11 +1566,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Build civ6-symdb-overlay/1.0 (NEVER overwrite verified Windows entries!).
     let mut overlay_funcs: Vec<OverlayFuncPatch> = Vec::new();
     let mut skipped_verified = 0usize;
+    let mut emitted_fn_rvas: HashSet<u32> = HashSet::new();
     for (&w_rva, rec) in &st.match_records {
         if win_funcs.get(&w_rva).is_some_and(|wf| wf.is_verified) {
             skipped_verified += 1;
             continue;
         }
+        emitted_fn_rvas.insert(w_rva);
         overlay_funcs.push(OverlayFuncPatch {
             rva: w_rva,
             name: rec.name.clone(),
@@ -1281,33 +1582,52 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    // Also include all Windows /GR- vtables from win_features (named if matched to Linux _ZTV*, else auto vftable_<HEX>)
+    // and ensure any virtual-only leaf functions in their slots are present in functions[]!
     let mut overlay_vtables: Vec<OverlayVtablePatch> = Vec::new();
-    for (&vt_rva, vrec) in &matched_vtbls_w {
+    let mut leaf_slot_rvas: BTreeSet<u32> = BTreeSet::new();
+    for (&vt_rva, w_slots) in &win_vtables {
         if verified_win_vtbls.contains(&vt_rva) {
             continue;
         }
-        let slots = win_vtables[&vt_rva]
+        let (vt_name, vt_src, vt_conf) = if let Some(vrec) = matched_vtbls_w.get(&vt_rva) {
+            (vrec.linux_vtbl_name.clone(), "bindiff".to_string(), "inferred".to_string())
+        } else {
+            (format!("vftable_{:X}", vt_rva), "ghidra".to_string(), "auto".to_string())
+        };
+        let slots = w_slots
             .iter()
             .enumerate()
-            .map(|(i, &fn_rva)| OverlayVtableSlot {
-                index: i,
-                rva: fn_rva,
-                allow_unlisted: if win_funcs.contains_key(&fn_rva) {
-                    None
-                } else {
-                    Some(true)
-                },
+            .map(|(i, &fn_rva)| {
+                if !win_funcs.contains_key(&fn_rva) && !emitted_fn_rvas.contains(&fn_rva) {
+                    leaf_slot_rvas.insert(fn_rva);
+                }
+                OverlayVtableSlot {
+                    index: i,
+                    rva: fn_rva,
+                    allow_unlisted: None,
+                }
             })
             .collect();
         overlay_vtables.push(OverlayVtablePatch {
             rva: vt_rva,
-            name: vrec.linux_vtbl_name.clone(),
-            source: "bindiff".to_string(),
-            confidence: "inferred".to_string(),
+            name: vt_name,
+            source: vt_src,
+            confidence: vt_conf,
             slots_mode: "replace".to_string(),
             slots,
         });
     }
+    for leaf_rva in leaf_slot_rvas {
+        overlay_funcs.push(OverlayFuncPatch {
+            rva: leaf_rva,
+            name: format!("sub_{:X}", leaf_rva),
+            named: false,
+            source: "ghidra".to_string(),
+            confidence: "auto".to_string(),
+        });
+    }
+    overlay_funcs.sort_by_key(|f| f.rva);
 
     let overlay = OverlayOut {
         schema: "civ6-symdb-overlay/1.0".to_string(),

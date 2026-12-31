@@ -1,0 +1,16 @@
+[package]
+name = "symdb-idb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure-Rust IDA Pro (.idb/.i64, including IDA 9.x) inspector & civ6-symdb-overlay/1.0 exporter via Vector35/idb-rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+cpp_demangle = "0.4"
+idb-rs = { path = "../../.tools/idb-rs" }
+msvc-demangler = "0.10"
+pelite = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
