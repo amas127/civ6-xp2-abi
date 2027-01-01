@@ -90,13 +90,14 @@ static_assert(std::is_standard_layout_v<civ6_xp2_abi::TypedVariant>);
 static_assert(std::is_trivially_destructible_v<civ6_xp2_abi::TypedVariant>);
 static_assert(sizeof(civ6_xp2_abi::TypedVariant) == 24u);
 static_assert(offsetof(civ6_xp2_abi::TypedVariant, type) == 0x00u);
+static_assert(offsetof(civ6_xp2_abi::TypedVariant, modifiers) == 0x02u);
 static_assert(offsetof(civ6_xp2_abi::TypedVariant, pad) == 0x04u);
 static_assert(offsetof(civ6_xp2_abi::TypedVariant, val) == 0x08u);
 static_assert(offsetof(civ6_xp2_abi::TypedVariant, flags) == 0x10u);
 static_assert(civ6_xp2_abi::kTypedVariantTypeInt32 == 2u);
 static_assert(civ6_xp2_abi::kTypedVariantTypeUInt32 == 3u);
-static_assert(civ6_xp2_abi::kTypedVariantNullBit == 29u);
-static_assert(civ6_xp2_abi::kTypedVariantFlagsNullMask == 0x20000000u);
+static_assert(civ6_xp2_abi::kTypedVariantArrayBit == 29u);
+static_assert(civ6_xp2_abi::kTypedVariantFlagsArrayMask == 0x20000000u);
 
 static_assert(std::is_trivially_copyable_v<civ6_xp2_abi::TrackedValue>);
 static_assert(std::is_standard_layout_v<civ6_xp2_abi::TrackedValue>);
@@ -339,9 +340,18 @@ static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::DealProposalAction::Cl
 static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::DealValidationResult::Valid) == 1);
 static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::DealDirection::Outgoing) == 0);
 static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::DealDirection::Incoming) == 1);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::DealCitySubType::None) == 0);
 static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::DealCitySubType::Cede) == 1);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::DealCitySubType::Offer) == 2);
 static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::BuildQueueOrderType::Project) == 3);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::BuildQueueInsertMode::UseRequest) == 0);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::BuildQueueInsertMode::Exclusive) == 1);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::BuildQueueInsertMode::Prepend) == 2);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::BuildQueueInsertMode::Default) == 3);
+static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::BuildQueueInsertMode::RemoveAt) == 7);
 static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::BuildQueueInsertMode::ReplaceAt) == 11);
+static_assert(civ6_xp2_abi::offsets::kOffEmergIsExpired == 0x011u);
+static_assert(civ6_xp2_abi::offsets::kOffEmergDataType == 0x090u);
 static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::PlayerOpReqMode::Append) == 2);
 static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::AiCtrlPriority::Done) == -1);
 static_assert(static_cast<int32_t>(civ6_xp2_abi::offsets::AiCtrlPriority::Activate) == 4);
@@ -473,7 +483,8 @@ static_assert(static_cast<int32_t>(civ6_xp2_abi::host::DirectionTypes::Count) ==
 static_assert(static_cast<int32_t>(civ6_xp2_abi::host::FlowDirectionTypes::Count) == 6);
 static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::TurnPhaseTypes::Simultaneous) == 0x9AABB6BFu);
 static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::TurnPhaseTypes::SinglePlayer) == 0x2A45183Du);
-static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::VariantValueType::TypedVariantMap) == 10u);
+static_assert(sizeof(civ6_xp2_abi::host::VariantValueType) == 2u);
+static_assert(static_cast<uint16_t>(civ6_xp2_abi::host::VariantValueType::TypedVariantMap) == 10u);
 static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::EndTurnBlockingTypes::Units) == 0x0169297Fu);
 static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::EndTurnBlockingTypes::Production) == 0xE162694Fu);
 static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::EndTurnBlockingTypes::Research) == 0xEEF11BF9u);
@@ -493,8 +504,8 @@ int main() {
     int failures = 0;
 
     // 1. Metadata & defaults
-    failures += Check(std::strcmp(civ6_xp2_abi::kTestedBuildVersion, "1.0.12.74") == 0,
-                      "kTestedBuildVersion == 1.0.12.74");
+    failures += Check(std::strcmp(civ6_xp2_abi::kGameBuildVersion, "1.0.12.74") == 0,
+                      "kGameBuildVersion == 1.0.12.74");
     civ6_xp2_abi::ComponentID cid{};
     failures += Check(cid.playerId == -1 && cid.componentType == 0u && cid.id == -1,
                       "ComponentID default values");
@@ -503,7 +514,8 @@ int main() {
     civ6_xp2_abi::PlayerCityId pcid{};
     failures += Check(pcid.playerId == -1 && pcid.pad == 0 && pcid.cityId == -1, "PlayerCityId default values");
     civ6_xp2_abi::TypedVariant tv{};
-    failures += Check(tv.type == 2u && tv.pad == 0u && tv.val == 0 && tv.flags == 0u, "TypedVariant default values");
+    failures += Check(tv.type == 2u && tv.modifiers == 0u && tv.pad == 0u && tv.val == 0 && tv.flags == 0u,
+                      "TypedVariant default values");
     civ6_xp2_abi::TrackedValue trk{};
     failures += Check(trk.hasMin == 0u && trk.hasMax == 0u && trk.valFp == 0, "TrackedValue default values");
     civ6_xp2_abi::MsvcRefCountBaseHeader rc{};

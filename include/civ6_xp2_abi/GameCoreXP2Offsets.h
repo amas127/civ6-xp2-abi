@@ -31,8 +31,8 @@ using civ6_xp2_abi::kBuildQueueCapacity;
 using civ6_xp2_abi::kMaxDiploVisLevel;
 using civ6_xp2_abi::kTypedVariantTypeInt32;
 using civ6_xp2_abi::kTypedVariantTypeUInt32;
-using civ6_xp2_abi::kTypedVariantNullBit;
-using civ6_xp2_abi::kTypedVariantFlagsNullMask;
+using civ6_xp2_abi::kTypedVariantArrayBit;
+using civ6_xp2_abi::kTypedVariantFlagsArrayMask;
 using civ6_xp2_abi::kRefCountVtblDestroySlot;
 using civ6_xp2_abi::kRefCountVtblDeleteThisSlot;
 
@@ -365,12 +365,12 @@ inline constexpr std::size_t kOffEmergTargetPlayer          = 0x000; // int32_t 
 inline constexpr std::size_t kOffEmergType                  = 0x004; // int32_t m_eEmergencyType (EmergencyAlliance definition index)
 inline constexpr std::size_t kOffEmergStartTurn             = 0x008; // int32_t m_iStartTurn
 inline constexpr std::size_t kOffEmergEndTurn               = 0x00C; // int32_t m_iEndTurn (-1 if pending)
-inline constexpr std::size_t kOffEmergIsComplete            = 0x010; // uint8_t m_bIsComplete
-inline constexpr std::size_t kOffEmergIsFailed              = 0x011; // uint8_t m_bIsFailed
+inline constexpr std::size_t kOffEmergIsComplete            = 0x010; // uint8_t bComplete
+inline constexpr std::size_t kOffEmergIsExpired             = 0x011; // uint8_t bExpired (post-completion lockout expired)
 inline constexpr std::size_t kOffEmergMembersVec            = 0x030; // CivVector<int32_t> m_aMemberPlayerIDs (data@+0x30, cap@+0x38, count@+0x40)
-inline constexpr std::size_t kOffEmergGoalTargetsVec        = 0x048; // CivVector<uint32_t> m_aGoalTargets (map plot indices; data@+0x48, count@+0x58)
-inline constexpr std::size_t kOffEmergGoalCompVec           = 0x060; // CivVector<uint8_t> m_aGoalCompleted (data@+0x60, count@+0x70)
-inline constexpr std::size_t kOffEmergCurGoalIdx            = 0x090; // int32_t m_iCurrentGoalIdx
+inline constexpr std::size_t kOffEmergGoalTargetsVec        = 0x048; // CivVector<uint32_t> m_Data (city plot indices when m_DataType == 0 [CITY_ID], or player IDs when 1 [PLAYER_TYPES]; data@+0x48, count@+0x58)
+inline constexpr std::size_t kOffEmergGoalCompVec           = 0x060; // CivVector<uint8_t> m_Success (data@+0x60, count@+0x70)
+inline constexpr std::size_t kOffEmergDataType              = 0x090; // int32_t m_DataType (-1 = NO_DATA, 0 = CITY_ID [stores city plot indices in m_Data], 1 = PLAYER_TYPES)
 inline constexpr std::size_t kOffEmergPlayerScoresVec       = 0x098; // CivVector<int32_t> m_aPlayerScores (indexed by playerId: data@+0x98, count@+0xA8)
 inline constexpr std::size_t kOffResVotes                   = congress::kResVotes; // int32_t m_aVotes[64] inside Congress::Resolution
 
@@ -575,8 +575,9 @@ enum class DealDirection : int32_t {
 };
 
 enum class DealCitySubType : int32_t {
-    Transfer = 0,
-    Cede     = 1,
+    None  = 0,  // default/unset (also treated as transfer/return by GetCity/Enact)
+    Cede  = 1,  // CEDE_OCCUPIED
+    Offer = 2,  // city transfer/return created by CreatePossible
 };
 
 enum class BuildQueueOrderType : int32_t {
@@ -587,10 +588,12 @@ enum class BuildQueueOrderType : int32_t {
 };
 
 enum class BuildQueueInsertMode : int32_t {
-    Exclusive = 0,
-    Default   = 3,
-    RemoveAt  = 7,
-    ReplaceAt = 11,
+    UseRequest = 0,
+    Exclusive  = 1,
+    Prepend    = 2,
+    Default    = 3,  // Append
+    RemoveAt   = 7,
+    ReplaceAt  = 11,
 };
 
 enum class PlayerOpReqMode : int32_t {

@@ -11,8 +11,8 @@
 
 namespace civ6_xp2_abi_odr_test {
 
-const void* Tu2TestedBuildVersionAddr() noexcept {
-    return static_cast<const void*>(&civ6_xp2_abi::kTestedBuildVersion);
+const void* Tu2GameBuildVersionAddr() noexcept {
+    return static_cast<const void*>(&civ6_xp2_abi::kGameBuildVersion);
 }
 
 const void* Tu2GameCurrentTurnAddr() noexcept {

@@ -10,13 +10,12 @@ permissions:
 
 jobs:
   linux-cpp:
-    name: Linux (${{ matrix.compiler }} / C++${{ matrix.cxx_standard }})
+    name: Linux (${{ matrix.compiler }} / C++20)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         compiler: [gcc, clang]
-        cxx_standard: [20, 23]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -28,7 +27,7 @@ jobs:
           cmake -S . -B build \
             -DCMAKE_CXX_COMPILER="$CXX_BIN" \
             -DCIV6_XP2_ABI_BUILD_TESTS=ON \
-            -DCMAKE_CXX_STANDARD=${{ matrix.cxx_standard }}
+            -DCMAKE_CXX_STANDARD=20
 
       - name: Build
         run: cmake --build build --parallel

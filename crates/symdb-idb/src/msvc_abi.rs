@@ -1,4 +1,4 @@
-use crate::til_x64::{UdtReturnClass, X64TilSolver};
+use crate::til_x64::{classify_known_non_trivial_udt_return, UdtReturnClass, X64TilSolver};
 use idb_rs::til::function::{CallingConvention, Function as TilFunction};
 use idb_rs::til::{Basic, Type as TilType, TypeVariant};
 use serde::Serialize;
@@ -619,7 +619,7 @@ pub fn parse_msvc_to_win64_abi(
             let cpp = rt.udt_cpp_name.as_deref().unwrap_or("");
             let cls = match solver {
                 Some(s) => s.classify_udt_return(cpp),
-                None => UdtReturnClass::Unknown,
+                None => classify_known_non_trivial_udt_return(cpp).unwrap_or(UdtReturnClass::Unknown),
             };
             let t_expr = if allowed_type_keys.contains(cpp) {
                 cpp.to_string()
@@ -633,7 +633,6 @@ pub fn parse_msvc_to_win64_abi(
                     true,
                     Some(format!("ptr<{}>", t_expr)),
                 ),
-                UdtReturnClass::SmallPod(_) => ("int".to_string(), t_expr, false, None),
                 UdtReturnClass::Unknown => return None, // Conservative: don't guess SRET on opaque UDTs
             }
         } else {
@@ -879,4 +878,67 @@ pub fn tinfo_to_win64_abi(
         },
         params,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plot_coord_member_return_uses_hidden_sret() {
+        let mut allowed = HashSet::new();
+        allowed.insert("GameCore::PlotCoord".to_string());
+
+        let abi = parse_msvc_to_win64_abi(
+            "?GetAdjacentPlotLocation@IInstance@Map@GameCore@@QEBA?AUPlotCoord@3@AEBU43@W4DirectionTypes@3@@Z",
+            None,
+            &allowed,
+        )
+        .expect("PlotCoord return should resolve as hidden SRET");
+
+        assert_eq!(abi.cc, "win64");
+        assert!(abi.this);
+        assert!(abi.sret);
+        assert_eq!(abi.ret.kind, "sret");
+        assert_eq!(abi.ret.ty, "GameCore::PlotCoord");
+        assert_eq!(abi.params.len(), 4);
+        assert_eq!(abi.params[0].role, "this");
+        assert_eq!(abi.params[1].role, "sret");
+        assert_eq!(abi.params[1].ty, "ptr<GameCore::PlotCoord>");
+        assert_eq!(abi.params[2].role, "arg");
+        assert_eq!(abi.params[3].role, "arg");
+        assert_eq!(abi.params[3].ty, "i32");
+    }
+
+    #[test]
+    fn component_id_member_return_uses_hidden_sret() {
+        let mut allowed = HashSet::new();
+        allowed.insert("GameCore::Player::ComponentID".to_string());
+
+        let abi = parse_msvc_to_win64_abi(
+            "?GetID@MapImprovement@Exports@GameCore@@UEBA?AVComponentID@Player@3@XZ",
+            None,
+            &allowed,
+        )
+        .expect("Player::ComponentID return should resolve as hidden SRET");
+
+        assert!(abi.this);
+        assert!(abi.sret);
+        assert_eq!(abi.ret.kind, "sret");
+        assert_eq!(abi.ret.ty, "GameCore::Player::ComponentID");
+        assert_eq!(abi.params.len(), 2);
+        assert_eq!(abi.params[0].role, "this");
+        assert_eq!(abi.params[1].role, "sret");
+    }
+
+    #[test]
+    fn opaque_small_udt_return_is_not_guessed_as_non_sret() {
+        let allowed = HashSet::new();
+        let abi = parse_msvc_to_win64_abi(
+            "?GetOpaque@Foo@Bar@@QEBA?AUSmallStruct@2@XZ",
+            None,
+            &allowed,
+        );
+        assert!(abi.is_none());
+    }
 }

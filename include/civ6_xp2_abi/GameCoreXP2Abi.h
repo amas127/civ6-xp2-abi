@@ -24,7 +24,7 @@ namespace civ6_xp2_abi {
 static_assert(sizeof(void*) == 8, "civ6_xp2_abi targets the 64-bit x86-64 GameCore_XP2 ABI");
 
 // Currently tested/verified GameCore_XP2 build version (multi-version target).
-inline constexpr const char* kTestedBuildVersion = "1.0.12.74";
+inline constexpr const char* kGameBuildVersion = "1.0.12.74";
 
 // ---------------------------------------------------------------------------
 // Engine-wide ABI limits & numeric scaling constants
@@ -218,19 +218,21 @@ static_assert(offsetof(PlayerCityId, playerId) == 0x00, "PlayerCityId::playerId 
 static_assert(offsetof(PlayerCityId, pad) == 0x02, "PlayerCityId::pad offset mismatch");
 static_assert(offsetof(PlayerCityId, cityId) == 0x04, "PlayerCityId::cityId offset mismatch");
 
-inline constexpr uint32_t kTypedVariantTypeInt32     = 2u;
-inline constexpr uint32_t kTypedVariantTypeUInt32    = 3u;
-inline constexpr uint32_t kTypedVariantNullBit       = 29u;
-inline constexpr uint32_t kTypedVariantFlagsNullMask = (1u << kTypedVariantNullBit);
+inline constexpr uint16_t kTypedVariantTypeInt32      = 2u;
+inline constexpr uint16_t kTypedVariantTypeUInt32     = 3u;
+inline constexpr uint32_t kTypedVariantArrayBit       = 29u;
+inline constexpr uint32_t kTypedVariantFlagsArrayMask = (1u << kTypedVariantArrayBit);
 
 struct TypedVariant {
-    uint32_t type  = kTypedVariantTypeInt32;  // +0x00 (2 = int32, 3 = uint32)
-    uint32_t pad   = 0u;                      // +0x04
-    int64_t  val   = 0;                       // +0x08 (low 32 bits for int32/uint32)
-    uint64_t flags = 0u;                      // +0x10 (upper uint32 at +0x14 bit 29 = isNull)
+    uint16_t type      = kTypedVariantTypeInt32;  // +0x00 Data::VariantValueType (2 = int32, 3 = uint32)
+    uint16_t modifiers = 0u;                      // +0x02 Data::VariantModifierType
+    uint32_t pad       = 0u;                      // +0x04
+    int64_t  val       = 0;                       // +0x08 (low 32 bits for int32/uint32; ptr when array/container)
+    uint64_t flags     = 0u;                      // +0x10 (low u32 = elementSize; high u32 at +0x14 = count | flags, bit 29 = ValueIsArray)
 };
 static_assert(sizeof(TypedVariant) == 24, "TypedVariant must be 24 bytes");
 static_assert(offsetof(TypedVariant, type) == 0x00, "TypedVariant::type offset mismatch");
+static_assert(offsetof(TypedVariant, modifiers) == 0x02, "TypedVariant::modifiers offset mismatch");
 static_assert(offsetof(TypedVariant, pad) == 0x04, "TypedVariant::pad offset mismatch");
 static_assert(offsetof(TypedVariant, val) == 0x08, "TypedVariant::val offset mismatch");
 static_assert(offsetof(TypedVariant, flags) == 0x10, "TypedVariant::flags offset mismatch");

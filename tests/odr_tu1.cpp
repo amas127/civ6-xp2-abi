@@ -13,7 +13,7 @@
 
 namespace civ6_xp2_abi_odr_test {
 
-const void* Tu2TestedBuildVersionAddr() noexcept;
+const void* Tu2GameBuildVersionAddr() noexcept;
 const void* Tu2GameCurrentTurnAddr() noexcept;
 const void* Tu2OffGameCurrentTurnAddr() noexcept;
 const void* Tu2HashChooseTechAddr() noexcept;
@@ -66,8 +66,8 @@ int main() {
     int failures = 0;
 
     // 1. ODR identity of inline constexpr objects across translation units.
-    failures += Check(static_cast<const void*>(&civ6_xp2_abi::kTestedBuildVersion) == Tu2TestedBuildVersionAddr(),
-                      "kTestedBuildVersion ODR address mismatch");
+    failures += Check(static_cast<const void*>(&civ6_xp2_abi::kGameBuildVersion) == Tu2GameBuildVersionAddr(),
+                      "kGameBuildVersion ODR address mismatch");
     failures += Check(static_cast<const void*>(&civ6_xp2_abi::game::kCurrentTurn) == Tu2GameCurrentTurnAddr(),
                       "game::kCurrentTurn ODR address mismatch");
     failures += Check(static_cast<const void*>(&civ6_xp2_abi::offsets::kOffGameCurrentTurn) == Tu2OffGameCurrentTurnAddr(),

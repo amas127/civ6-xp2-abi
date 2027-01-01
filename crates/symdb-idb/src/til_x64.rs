@@ -294,54 +294,72 @@ impl<'a> X64TilSolver<'a> {
         (total, max_align, entries)
     }
 
-    /// Check if a named TIL struct is a known small POD (size in {1,2,4,8}, no vftable member).
+    /// Classify whether a named TIL UDT (struct, union, or typeref) returns via MSVC x64 hidden SRET.
+    ///
+    /// Under the MSVC x64 calling convention, a 1/2/4/8-byte UDT is returned in RAX
+    /// ONLY if it is a trivial C++ aggregate (no user-defined constructor, destructor,
+    /// or copy assignment operator; no private/protected non-static data members; no
+    /// base classes; no virtual functions). Because IDA TIL struct/union entries do not
+    /// record C++ constructors, destructors, copy-assignment operators, or access
+    /// specifiers, we must NEVER infer RAX return from size alone.
     pub fn classify_udt_return(&mut self, cpp_name: &str) -> UdtReturnClass {
-        // Known non-trivial STL / engine containers always return via SRET on Win64 MSVC.
-        if cpp_name.starts_with("std::")
-            || cpp_name.starts_with("eastl::")
-            || cpp_name.contains("Localization::String")
-            || cpp_name.contains("FAutoVariable")
-            || cpp_name.contains("basic_string")
-            || cpp_name.contains("vector<")
-            || cpp_name.contains("shared_ptr<")
-            || cpp_name.contains("unique_ptr<")
-        {
-            return UdtReturnClass::Sret;
+        if let Some(known) = classify_known_non_trivial_udt_return(cpp_name) {
+            return known;
         }
-        let Some(idx) = self.lookup_name(cpp_name) else {
+        let Some(start_idx) = self.lookup_name(cpp_name) else {
             return UdtReturnClass::Unknown;
         };
-        let is_non_empty_struct = matches!(
-            &self.section.types[idx].tinfo.type_variant,
-            TypeVariant::Struct(u) if !u.members.is_empty()
-        );
-        if !is_non_empty_struct {
-            return UdtReturnClass::Unknown;
-        }
-        let has_vft = match &self.section.types[idx].tinfo.type_variant {
-            TypeVariant::Struct(u) => u.members.iter().any(|m| {
-                m.is_vft
-                    || m.name
-                        .as_ref()
-                        .map(|n| {
-                            let s = n.as_utf8_lossy();
-                            s.contains("vftable") || s.contains("vtable") || s == "__vftable"
-                        })
-                        .unwrap_or(false)
-            }),
-            _ => false,
-        };
-        let Some(sz) = self.size_of_idx(idx) else {
-            return UdtReturnClass::Unknown;
-        };
-        if sz == 0 {
-            return UdtReturnClass::Unknown;
-        }
-        if sz > 8 || has_vft || !matches!(sz, 1 | 2 | 4 | 8) {
-            UdtReturnClass::Sret
-        } else {
-            UdtReturnClass::SmallPod(sz)
-        }
+        classify_udt_return_from_graph(start_idx, |idx| {
+            let entry = self.section.types.get(idx)?;
+            let name = entry.name.as_utf8_lossy().into_owned();
+            let summary = match &entry.tinfo.type_variant {
+                TypeVariant::Typeref(tr) => match self.resolve_ref(&tr.typeref_value) {
+                    Some(next_idx) => UdtKindSummary::Typeref(next_idx),
+                    None => match self.resolve_ref_name(&tr.typeref_value) {
+                        Some(ref_name) => UdtKindSummary::UnresolvedTyperef(ref_name),
+                        None => UdtKindSummary::Other,
+                    },
+                },
+                TypeVariant::Struct(u) => {
+                    if u.members.is_empty() {
+                        UdtKindSummary::Struct {
+                            non_empty: false,
+                            size: None,
+                            has_vft: false,
+                            has_base: false,
+                        }
+                    } else {
+                        let has_vft = u.members.iter().any(|m| {
+                            m.is_vft
+                                || m.name
+                                    .as_ref()
+                                    .map(|n| {
+                                        let s = n.as_utf8_lossy();
+                                        s.contains("vftable")
+                                            || s.contains("vtable")
+                                            || s == "__vftable"
+                                    })
+                                    .unwrap_or(false)
+                        });
+                        let has_base = u.members.iter().any(|m| m.is_baseclass);
+                        let size = self.size_of_idx(idx);
+                        UdtKindSummary::Struct {
+                            non_empty: true,
+                            size,
+                            has_vft,
+                            has_base,
+                        }
+                    }
+                }
+                TypeVariant::Union(u) => {
+                    let non_empty = !u.members.is_empty();
+                    let size = if non_empty { self.size_of_idx(idx) } else { None };
+                    UdtKindSummary::Union { non_empty, size }
+                }
+                _ => UdtKindSummary::Other,
+            };
+            Some((Some(name), summary))
+        })
     }
 
     pub fn format_type_display(&self, ty: &Type) -> String {
@@ -468,9 +486,115 @@ impl<'a> X64TilSolver<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UdtReturnClass {
-    SmallPod(u64),
     Sret,
     Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UdtKindSummary {
+    Struct {
+        non_empty: bool,
+        size: Option<u64>,
+        has_vft: bool,
+        has_base: bool,
+    },
+    Union {
+        non_empty: bool,
+        size: Option<u64>,
+    },
+    Typeref(usize),
+    UnresolvedTyperef(String),
+    Other,
+}
+
+/// Pure classifier for an indexed TIL type graph (testable without an `.i64` binary).
+pub fn classify_udt_return_from_graph<F>(start_idx: usize, mut describe: F) -> UdtReturnClass
+where
+    F: FnMut(usize) -> Option<(Option<String>, UdtKindSummary)>,
+{
+    let mut visited = HashSet::new();
+    let mut cur = start_idx;
+    loop {
+        if !visited.insert(cur) {
+            return UdtReturnClass::Unknown;
+        }
+        let Some((name_opt, summary)) = describe(cur) else {
+            return UdtReturnClass::Unknown;
+        };
+        if let Some(ref name) = name_opt {
+            if let Some(known) = classify_known_non_trivial_udt_return(name) {
+                return known;
+            }
+        }
+        match summary {
+            UdtKindSummary::Typeref(next_idx) => {
+                cur = next_idx;
+            }
+            UdtKindSummary::UnresolvedTyperef(ref_name) => {
+                return classify_known_non_trivial_udt_return(&ref_name)
+                    .unwrap_or(UdtReturnClass::Unknown);
+            }
+            UdtKindSummary::Struct {
+                non_empty,
+                size,
+                has_vft,
+                has_base,
+            } => {
+                if !non_empty {
+                    return UdtReturnClass::Unknown;
+                }
+                let Some(sz) = size else {
+                    return UdtReturnClass::Unknown;
+                };
+                if sz == 0 {
+                    return UdtReturnClass::Unknown;
+                }
+                if sz > 8 || has_vft || has_base || !matches!(sz, 1 | 2 | 4 | 8) {
+                    return UdtReturnClass::Sret;
+                }
+                // 1/2/4/8-byte TIL structs without vftable/base may still have user-defined
+                // constructors or private members (which force hidden SRET on MSVC x64).
+                return UdtReturnClass::Unknown;
+            }
+            UdtKindSummary::Union { non_empty, size } => {
+                if !non_empty {
+                    return UdtReturnClass::Unknown;
+                }
+                let Some(sz) = size else {
+                    return UdtReturnClass::Unknown;
+                };
+                if sz == 0 {
+                    return UdtReturnClass::Unknown;
+                }
+                if sz > 8 || !matches!(sz, 1 | 2 | 4 | 8) {
+                    return UdtReturnClass::Sret;
+                }
+                return UdtReturnClass::Unknown;
+            }
+            UdtKindSummary::Other => return UdtReturnClass::Unknown,
+        }
+    }
+}
+
+/// Known non-trivial STL and Civ6 engine UDTs that always return via hidden SRET
+/// under MSVC x64 (including 4/8-byte types with user-defined constructors/bases).
+pub fn classify_known_non_trivial_udt_return(cpp_name: &str) -> Option<UdtReturnClass> {
+    if cpp_name.starts_with("std::")
+        || cpp_name.starts_with("eastl::")
+        || cpp_name.contains("Localization::String")
+        || cpp_name.contains("FAutoVariable")
+        || cpp_name.contains("basic_string")
+        || cpp_name.contains("vector<")
+        || cpp_name.contains("shared_ptr<")
+        || cpp_name.contains("unique_ptr<")
+        || cpp_name == "GameCore::PlotCoord"
+        || cpp_name == "GameCore::Player::ComponentID"
+        || cpp_name == "GameCore::Player::CityID"
+        || cpp_name.contains("FixedPointT<")
+    {
+        return Some(UdtReturnClass::Sret);
+    }
+    None
 }
 
 fn align_up(v: u64, align: u64) -> u64 {
@@ -835,5 +959,188 @@ fn break_by_value_cycles(types: &mut BTreeMap<String, SymdbTypeEntry>) {
                 f.ty = "unknown".into();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_udt_return_struct_sizes_and_traits() {
+        let types = vec![
+            // 0: 16-byte struct -> Sret
+            (
+                Some("LargeStruct".to_string()),
+                UdtKindSummary::Struct {
+                    non_empty: true,
+                    size: Some(16),
+                    has_vft: false,
+                    has_base: false,
+                },
+            ),
+            // 1..4: 1/2/4/8-byte structs without proof -> Unknown
+            (
+                Some("Pod1".to_string()),
+                UdtKindSummary::Struct {
+                    non_empty: true,
+                    size: Some(1),
+                    has_vft: false,
+                    has_base: false,
+                },
+            ),
+            (
+                Some("Pod2".to_string()),
+                UdtKindSummary::Struct {
+                    non_empty: true,
+                    size: Some(2),
+                    has_vft: false,
+                    has_base: false,
+                },
+            ),
+            (
+                Some("Pod4".to_string()),
+                UdtKindSummary::Struct {
+                    non_empty: true,
+                    size: Some(4),
+                    has_vft: false,
+                    has_base: false,
+                },
+            ),
+            (
+                Some("Pod8".to_string()),
+                UdtKindSummary::Struct {
+                    non_empty: true,
+                    size: Some(8),
+                    has_vft: false,
+                    has_base: false,
+                },
+            ),
+            // 5: 3-byte non-power-of-two struct -> Sret
+            (
+                Some("Odd3".to_string()),
+                UdtKindSummary::Struct {
+                    non_empty: true,
+                    size: Some(3),
+                    has_vft: false,
+                    has_base: false,
+                },
+            ),
+            // 6: 4-byte struct with base class -> Sret
+            (
+                Some("Derived4".to_string()),
+                UdtKindSummary::Struct {
+                    non_empty: true,
+                    size: Some(4),
+                    has_vft: false,
+                    has_base: true,
+                },
+            ),
+            // 7: 8-byte struct with vftable -> Sret
+            (
+                Some("Poly8".to_string()),
+                UdtKindSummary::Struct {
+                    non_empty: true,
+                    size: Some(8),
+                    has_vft: true,
+                    has_base: false,
+                },
+            ),
+            // 8: empty forward-declared struct -> Unknown
+            (
+                Some("EmptyFwd".to_string()),
+                UdtKindSummary::Struct {
+                    non_empty: false,
+                    size: Some(16),
+                    has_vft: false,
+                    has_base: false,
+                },
+            ),
+        ];
+        let lookup = |idx: usize| types.get(idx).cloned();
+
+        assert_eq!(classify_udt_return_from_graph(0, lookup), UdtReturnClass::Sret);
+        assert_eq!(classify_udt_return_from_graph(1, lookup), UdtReturnClass::Unknown);
+        assert_eq!(classify_udt_return_from_graph(2, lookup), UdtReturnClass::Unknown);
+        assert_eq!(classify_udt_return_from_graph(3, lookup), UdtReturnClass::Unknown);
+        assert_eq!(classify_udt_return_from_graph(4, lookup), UdtReturnClass::Unknown);
+        assert_eq!(classify_udt_return_from_graph(5, lookup), UdtReturnClass::Sret);
+        assert_eq!(classify_udt_return_from_graph(6, lookup), UdtReturnClass::Sret);
+        assert_eq!(classify_udt_return_from_graph(7, lookup), UdtReturnClass::Sret);
+        assert_eq!(classify_udt_return_from_graph(8, lookup), UdtReturnClass::Unknown);
+    }
+
+    #[test]
+    fn classify_udt_return_union_and_typeref_unwrap_and_cycle() {
+        let types = vec![
+            // 0: 16-byte Union -> Sret
+            (
+                Some("BigUnion".to_string()),
+                UdtKindSummary::Union {
+                    non_empty: true,
+                    size: Some(16),
+                },
+            ),
+            // 1: 8-byte Union -> Unknown (not proven trivial)
+            (
+                Some("SmallUnion".to_string()),
+                UdtKindSummary::Union {
+                    non_empty: true,
+                    size: Some(8),
+                },
+            ),
+            // 2: 6-byte Union (non-power-of-two) -> Sret
+            (
+                Some("OddUnion".to_string()),
+                UdtKindSummary::Union {
+                    non_empty: true,
+                    size: Some(6),
+                },
+            ),
+            // 3: Typeref -> 0 (BigUnion) -> Sret
+            (Some("AliasToBigUnion".to_string()), UdtKindSummary::Typeref(0)),
+            // 4: Chained Typeref -> 3 -> 0 -> Sret
+            (Some("Alias2".to_string()), UdtKindSummary::Typeref(3)),
+            // 5: Typeref -> 1 (SmallUnion) -> Unknown
+            (Some("AliasToSmallUnion".to_string()), UdtKindSummary::Typeref(1)),
+            // 6 <-> 7: Typeref cycle -> Unknown (terminates safely)
+            (Some("CycleA".to_string()), UdtKindSummary::Typeref(7)),
+            (Some("CycleB".to_string()), UdtKindSummary::Typeref(6)),
+            // 8: Unresolved typeref to known non-trivial UDT -> Sret
+            (
+                Some("FixedAlias".to_string()),
+                UdtKindSummary::UnresolvedTyperef("Math::FixedPointT<8>".to_string()),
+            ),
+        ];
+        let lookup = |idx: usize| types.get(idx).cloned();
+
+        assert_eq!(classify_udt_return_from_graph(0, lookup), UdtReturnClass::Sret);
+        assert_eq!(classify_udt_return_from_graph(1, lookup), UdtReturnClass::Unknown);
+        assert_eq!(classify_udt_return_from_graph(2, lookup), UdtReturnClass::Sret);
+        assert_eq!(classify_udt_return_from_graph(3, lookup), UdtReturnClass::Sret);
+        assert_eq!(classify_udt_return_from_graph(4, lookup), UdtReturnClass::Sret);
+        assert_eq!(classify_udt_return_from_graph(5, lookup), UdtReturnClass::Unknown);
+        assert_eq!(classify_udt_return_from_graph(6, lookup), UdtReturnClass::Unknown);
+        assert_eq!(classify_udt_return_from_graph(8, lookup), UdtReturnClass::Sret);
+    }
+
+    #[test]
+    fn classify_known_non_trivial_udt_fixedpoint_and_city_id() {
+        assert_eq!(
+            classify_known_non_trivial_udt_return("FixedPointT<8>"),
+            Some(UdtReturnClass::Sret)
+        );
+        assert_eq!(
+            classify_known_non_trivial_udt_return("GameCore::FixedPointT<8,int>"),
+            Some(UdtReturnClass::Sret)
+        );
+        assert_eq!(
+            classify_known_non_trivial_udt_return("GameCore::Player::CityID"),
+            Some(UdtReturnClass::Sret)
+        );
+        assert_eq!(
+            classify_known_non_trivial_udt_return("GameCore::SomeOpaquePod"),
+            None
+        );
     }
 }

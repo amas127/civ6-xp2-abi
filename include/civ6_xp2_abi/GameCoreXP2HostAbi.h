@@ -293,7 +293,7 @@ enum class TurnPhaseTypes : uint32_t {
     None         = 0xFFFFFFFFu,
 };
 
-enum class VariantValueType : uint32_t {
+enum class VariantValueType : uint16_t {
     None            = 0u,
     Bool            = 1u,
     Int32           = kTypedVariantTypeInt32,   // 2u
