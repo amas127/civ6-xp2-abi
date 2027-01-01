@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import collections
 import json
 import pathlib
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .cpp_parse import (
+    _civ_make_hash,
     _parse_header_enums,
     _parse_header_pod_asserts,
     _split_camel_tokens,
     parse_header_constexpr_ints,
     parse_host_abi_vtables,
+    parse_rvas_header,
+    parse_vtbl_doc_claims,
 )
 from .symdb_model import (
     SymDb,
@@ -46,7 +50,7 @@ _OFFSET_VTBL_PREFIX_MAP: Dict[str, Tuple[Optional[str], Tuple[str, ...]]] = {
     ),
     "kResTargetVtbl": (
         "kVtblResTargetBase",
-        ("GameCore::Congress::ResolutionPolicyTarget", "GameCore::Congress::ResolutionPlayerTarget"),
+        ("GameCore::Congress::ResolutionPlayerTarget", "GameCore::Congress::ResolutionTarget"),
     ),
     "kRefCountVtbl": (None, ("std::_Ref_count_base",)),
 }
@@ -74,32 +78,423 @@ def _expand_vtbl_abbrevs(s: str) -> str:
     return out
 
 
+_AUTO_VTBL_LABEL_RE = re.compile(r"^(?:vftable|off|unk|qword|stru)_[0-9a-fA-F]+$")
+_NON_OWNER_SLOT_FN_RE = re.compile(
+    r"^(?:_purecall|_guard_check_icall_nop|return_\d+|nullsub_[0-9a-fA-F]+|"
+    r"sub_[0-9a-fA-F]+|FUN_[0-9a-fA-F]+|__except_[A-Za-z0-9_]+|__acrt_[A-Za-z0-9_]+|__pxcptinfoptrs)$"
+)
+
+_VTBL_CLASS_ABBREV_MAP = (
+    ("FAutoVar", "FAutoVariable"),
+    ("Bldg", "Building"),
+    ("Dist", "District"),
+    ("Feat", "Feature"),
+    ("Govt", "Government"),
+    ("Gov", "Governor"),
+    ("GpCls", "GreatPersonClass"),
+    ("GpClass", "GreatPersonClass"),
+    ("GwObj", "GreatWorkObject"),
+    ("Minor", "MinorCivBonus"),
+    ("Proj", "Project"),
+    ("Relig", "Religion"),
+    ("Rel", "Religion"),
+    ("UnitOp", "UnitOperation"),
+    ("PromoC", "UnitPromotion"),
+    ("UnitPromo", "UnitPromotion"),
+    ("UnitPromotionClass", "UnitPromotion"),
+)
+
+_CONGRESS_RES_VTBL_STRIDE = 0x178
+_CONGRESS_RES_VTBL_COUNT = 16
+
+
+def load_win_features_vtables(path: pathlib.Path) -> Dict[int, List[int]]:
+    """Load `/GR-` vtable slot RVA arrays from a Ghidra `win_features.json` export."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    raw_vtables = data.get("vtables") if isinstance(data, dict) else None
+    if not isinstance(raw_vtables, list):
+        raise ValueError(f"invalid win_features JSON schema in {path} (expected 'vtables' list)")
+    out: Dict[int, List[int]] = {}
+    for item in raw_vtables:
+        if not isinstance(item, dict) or "rva" not in item or "slots" not in item:
+            continue
+        rva_raw = item["rva"]
+        rva = int(rva_raw, 16) if isinstance(rva_raw, str) else int(rva_raw)
+        slots_raw = item["slots"]
+        if isinstance(slots_raw, list):
+            out[rva] = [int(s, 16) if isinstance(s, str) else int(s) for s in slots_raw]
+    return out
+
+
+def _extract_slot_fn_owner_class(fn_name: str) -> str:
+    s = fn_name.strip()
+    if s.startswith("j_"):
+        s = s[2:].strip()
+    if s.startswith("[thunk]:"):
+        s = s[len("[thunk]:") :].strip()
+    if not s or _NON_OWNER_SLOT_FN_RE.match(s):
+        return ""
+    parts = _split_cpp_scope(s)
+    if len(parts) < 2:
+        return ""
+    return "::".join(parts[:-1])
+
+
+def _normalize_cpp_class_for_match(cls_name: str) -> str:
+    s = cls_name.strip()
+    if s.startswith("{vtable(") and s.endswith(")}"):
+        s = s[len("{vtable(") : -2].strip()
+    s = _strip_vftable_suffix(s)
+    s = re.sub(r"\b(?:class|struct|enum)\s+", "", s)
+    s = re.sub(r"\s+", "", s)
+    return s
+
+
+def _is_base_or_same_class_relation(cls_a: str, cls_b: str) -> bool:
+    na = _normalize_cpp_class_for_match(cls_a)
+    nb = _normalize_cpp_class_for_match(cls_b)
+    if not na or not nb:
+        return False
+    if na == nb:
+        return True
+    pa = _split_cpp_scope(na)
+    pb = _split_cpp_scope(nb)
+    if not pa or not pb:
+        return False
+    la, lb = re.sub(r"<.*>$", "", pa[-1]), re.sub(r"<.*>$", "", pb[-1])
+    ta = na[na.find("<") :] if "<" in na else ""
+    tb = nb[nb.find("<") :] if "<" in nb else ""
+    if ta == tb:
+        for short, long_ in ((la, lb), (lb, la)):
+            if long_ in (f"{short}Base", f"I{short}", f"{short}Asynch"):
+                return True
+    return False
+
+
+def _class_matches_claim(proven_cls: str, claim_cls: str) -> bool:
+    p_norm = _normalize_cpp_class_for_match(proven_cls)
+    c_norm = _normalize_cpp_class_for_match(claim_cls)
+    if not p_norm or not c_norm:
+        return False
+    if p_norm == c_norm or p_norm.endswith("::" + c_norm):
+        return True
+    p_parts = _split_cpp_scope(p_norm)
+    c_parts = _split_cpp_scope(c_norm)
+    if not p_parts or not c_parts:
+        return False
+    p_leaf_base = re.sub(r"<.*>$", "", p_parts[-1])
+    c_leaf_base = re.sub(r"<.*>$", "", c_parts[-1])
+    if p_leaf_base != c_leaf_base:
+        return False
+    cursor = 0
+    for seg in c_parts[:-1]:
+        seg_base = re.sub(r"<.*>$", "", seg)
+        found = False
+        for idx in range(cursor, len(p_parts) - 1):
+            if re.sub(r"<.*>$", "", p_parts[idx]) == seg_base:
+                cursor = idx + 1
+                found = True
+                break
+        if not found:
+            return False
+    if "<" in c_parts[-1]:
+        if "<" not in p_parts[-1]:
+            return False
+        p_targs = p_parts[-1][p_parts[-1].find("<") :]
+        c_targs = c_parts[-1][c_parts[-1].find("<") :]
+        for tok in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", c_targs):
+            if tok in ("class", "struct", "enum", "const"):
+                continue
+            if not re.search(rf"\b{re.escape(tok)}\b", p_targs):
+                return False
+    return True
+
+
+def _expand_kvtbl_stem(const_name: str) -> Tuple[str, bool]:
+    stem = const_name[len("kVtbl") :] if const_name.startswith("kVtbl") else const_name
+    is_base_anchor = stem.endswith("Base") and len(stem) > 4
+    if is_base_anchor:
+        stem = stem[: -len("Base")]
+    out = re.sub(r"^Res(?!olution)(?=[A-Z0-9_]|$)", "Resolution", stem)
+    if out.startswith("Resolution"):
+        out = "Resolution" + re.sub(r"^Res(?!ource)(?=[A-Z0-9_]|$)", "Resource", out[len("Resolution") :])
+    for short, full in sorted(_VTBL_CLASS_ABBREV_MAP, key=lambda kv: -len(kv[0])):
+        if full.startswith(short) and len(full) > len(short):
+            tail = re.escape(full[len(short) :])
+            out = re.sub(rf"{re.escape(short)}(?!{tail})(?=[A-Z0-9_]|$)", full, out)
+        else:
+            out = re.sub(rf"{re.escape(short)}(?=[A-Z0-9_]|$)", full, out)
+    return out, is_base_anchor
+
+
+def _kvtbl_const_matches_owner(const_name: str, proven_cls: str) -> bool:
+    expanded, is_base_anchor = _expand_kvtbl_stem(const_name)
+    p_norm = _normalize_cpp_class_for_match(proven_cls)
+    p_nocolon = re.sub(r"[^A-Za-z0-9]", "", p_norm).lower()
+    exp_clean = re.sub(r"[^A-Za-z0-9]", "", expanded).lower()
+    if not exp_clean:
+        return True
+    if not is_base_anchor:
+        p_parts = _split_cpp_scope(p_norm)
+        p_leaf_base = re.sub(r"<.*>$", "", p_parts[-1])
+        p_leaf_clean = re.sub(r"[^A-Za-z0-9]", "", p_leaf_base).lower()
+        if p_leaf_clean == exp_clean or p_nocolon.endswith(exp_clean):
+            return True
+        if "<" in p_parts[-1] and exp_clean.startswith(p_leaf_clean):
+            rem_tokens = _split_camel_tokens(expanded[len(p_leaf_base) :])
+            p_low = p_norm.lower()
+            return all(tok in p_low for tok in rem_tokens)
+        return False
+    tokens = _split_camel_tokens(expanded)
+    p_low = p_norm.lower()
+    return all(tok in p_low for tok in tokens)
+
+
+def build_effective_vtables(
+    symdb: SymDb,
+    win_features_vtables: Optional[Dict[int, List[int]]] = None,
+    header_vtbl_rvas: Sequence[int] = (),
+) -> Tuple[Dict[int, VtableEntry], Dict[int, int]]:
+    """Build start-bounded VtableEntry map and global slot-target vtable frequency table."""
+    wf_map = win_features_vtables or {}
+    base_vts = dict(symdb.vtables_by_rva)
+    raw_slot_freq: Dict[int, int] = collections.Counter()
+    for pvt in base_vts.values():
+        for _, srva in set(pvt.slots):
+            raw_slot_freq[srva] += 1
+
+    split_starts = set()
+    for hrva in header_vtbl_rvas:
+        if hrva in base_vts or hrva in wf_map:
+            continue
+        for prva, pvt in base_vts.items():
+            if pvt.confidence == "verified" or not pvt.slots:
+                continue
+            slot_map = dict(pvt.slots)
+            n = len(slot_map)
+            if not (min(slot_map) == 0 and max(slot_map) == n - 1):
+                continue
+            if prva < hrva < prva + n * 8 and (hrva - prva) % 8 == 0:
+                split_idx = (hrva - prva) // 8
+                pre_owners: Dict[str, int] = collections.Counter()
+                post_owners: Dict[str, int] = collections.Counter()
+                for i in range(1, split_idx):
+                    if raw_slot_freq[slot_map[i]] != 1:
+                        continue
+                    for f in symdb.functions_at(slot_map[i]):
+                        c = _extract_slot_fn_owner_class(f.demangled)
+                        if c:
+                            pre_owners[c] += 1
+                for i in range(split_idx + 1, n):
+                    if raw_slot_freq[slot_map[i]] != 1:
+                        continue
+                    for f in symdb.functions_at(slot_map[i]):
+                        c = _extract_slot_fn_owner_class(f.demangled)
+                        if c:
+                            post_owners[c] += 1
+                if pre_owners and post_owners:
+                    c1, cnt1 = pre_owners.most_common(1)[0]
+                    c2, cnt2 = post_owners.most_common(1)[0]
+                    if cnt1 >= 2 and cnt2 >= 2 and not _is_base_or_same_class_relation(c1, c2):
+                        split_starts.add(hrva)
+                break
+
+    # Include legacy-v4 kind=='vtable' entries that lacked slots in vtables_by_rva
+    for rva, entries in symdb.by_rva.items():
+        if rva not in base_vts:
+            for e in entries:
+                if e.kind == "vtable":
+                    base_vts[rva] = VtableEntry(
+                        rva=rva, name=e.demangled, mangled=e.mangled, slots=[], confidence=e.confidence
+                    )
+                    break
+
+    all_starts = sorted(set(base_vts) | set(wf_map) | split_starts)
+    next_start = {all_starts[i]: all_starts[i + 1] for i in range(len(all_starts) - 1)}
+
+    effective: Dict[int, VtableEntry] = {}
+    for rva in all_starts:
+        max_slots = (next_start[rva] - rva) // 8 if rva in next_start else None
+        if rva in base_vts:
+            orig = base_vts[rva]
+            slots = [(idx, srva) for idx, srva in orig.slots if max_slots is None or idx < max_slots]
+            if not slots and rva in wf_map:
+                raw_wf = wf_map[rva][:max_slots] if max_slots is not None else wf_map[rva]
+                slots = list(enumerate(raw_wf))
+            effective[rva] = VtableEntry(
+                rva=rva, name=orig.name, mangled=orig.mangled, slots=slots, confidence=orig.confidence
+            )
+        elif rva in wf_map:
+            raw_wf = wf_map[rva][:max_slots] if max_slots is not None else wf_map[rva]
+            effective[rva] = VtableEntry(
+                rva=rva, name=f"vftable_{rva:X}", mangled="", slots=list(enumerate(raw_wf)), confidence="auto"
+            )
+        else:
+            for prva, pvt in base_vts.items():
+                n = len(pvt.slots)
+                if prva < rva < prva + n * 8 and (rva - prva) % 8 == 0:
+                    split_idx = (rva - prva) // 8
+                    end_idx = split_idx + max_slots if max_slots is not None else n
+                    sub_slots = [(i - split_idx, pvt.slots[i][1]) for i in range(split_idx, min(n, end_idx))]
+                    effective[rva] = VtableEntry(
+                        rva=rva, name=f"vftable_{rva:X}", mangled="", slots=sub_slots, confidence="inferred"
+                    )
+                    break
+
+    slot_freq: Dict[int, int] = collections.Counter()
+    for vt in effective.values():
+        for _, srva in set(vt.slots):
+            slot_freq[srva] += 1
+    return effective, slot_freq
+
+
+def resolve_vtable_owner(
+    symdb: SymDb,
+    vt: VtableEntry,
+    slot_freq: Dict[int, int],
+) -> Tuple[Optional[str], str, bool]:
+    """Resolve authoritative C++ owning class of a vtable from derived slot overrides."""
+    raw_vt_cls = _strip_vftable_suffix(vt.name)
+    if raw_vt_cls.startswith("{vtable(") and raw_vt_cls.endswith(")}"):
+        raw_vt_cls = raw_vt_cls[len("{vtable(") : -2].strip()
+    has_named_label = bool(raw_vt_cls and not _AUTO_VTBL_LABEL_RE.match(raw_vt_cls))
+
+    tier1_non0: Dict[str, int] = collections.Counter()
+    tier2_unique_all: Dict[str, int] = collections.Counter()
+    tier2_low_freq: Dict[str, int] = collections.Counter()
+    slot0_classes = set()
+
+    for idx, srva in vt.slots:
+        freq = slot_freq.get(srva, 1)
+        for f in symdb.functions_at(srva):
+            c = _extract_slot_fn_owner_class(f.demangled)
+            if not c:
+                continue
+            if idx == 0:
+                slot0_classes.add(c)
+            if freq == 1:
+                tier2_unique_all[c] += 1
+                if idx > 0:
+                    tier1_non0[c] += 1
+            if freq <= 4:
+                tier2_low_freq[c] += 1
+
+    if tier1_non0:
+        top_cls, top_cnt = tier1_non0.most_common(1)[0]
+        if top_cnt >= 2:
+            if (
+                has_named_label
+                and _is_base_or_same_class_relation(raw_vt_cls, top_cls)
+                and any(_normalize_cpp_class_for_match(c) == _normalize_cpp_class_for_match(raw_vt_cls) for c in slot0_classes)
+            ):
+                return raw_vt_cls, "slot_overrides", False
+            scrambled = bool(
+                has_named_label
+                and not _is_base_or_same_class_relation(raw_vt_cls, top_cls)
+                and top_cnt > tier1_non0.get(raw_vt_cls, 0)
+            )
+            return top_cls, "slot_overrides", scrambled
+
+    if tier2_unique_all and has_named_label:
+        top_cls, _ = tier2_unique_all.most_common(1)[0]
+        scrambled = not _is_base_or_same_class_relation(raw_vt_cls, top_cls)
+        return top_cls, "slot_family", scrambled
+
+    if tier2_low_freq and has_named_label:
+        top_cls, top_cnt = tier2_low_freq.most_common(1)[0]
+        if top_cnt >= 2:
+            scrambled = not _is_base_or_same_class_relation(raw_vt_cls, top_cls)
+            return top_cls, "slot_family", scrambled
+
+    if has_named_label:
+        return raw_vt_cls, "symdb_label", False
+    return None, "untyped", False
+
+
+def check_vtbl_rva_owners(
+    symdb: SymDb,
+    rvas_path: pathlib.Path,
+    vtbl_rvas: Sequence[Tuple[str, int]],
+    win_features_vtables: Optional[Dict[int, List[int]]] = None,
+) -> Tuple[List[str], List[str]]:
+    """Verify every `kVtbl*` RVA exists as a vtable and matches its proven derived-override owner."""
+    errors: List[str] = []
+    notes: List[str] = []
+    doc_claims = parse_vtbl_doc_claims(rvas_path)
+    eff_vts, slot_freq = build_effective_vtables(
+        symdb,
+        win_features_vtables=win_features_vtables,
+        header_vtbl_rvas=[r for _, r in vtbl_rvas],
+    )
+    for name, rva in vtbl_rvas:
+        vt = eff_vts.get(rva)
+        if vt is None:
+            entries = symdb.by_rva.get(rva, [])
+            if entries:
+                kinds = ", ".join(sorted({e.kind for e in entries}))
+                errors.append(
+                    f"[RvasHeader] {name} = 0x{rva:x} is not a vtable in symdb (found kind={kinds})"
+                )
+            else:
+                errors.append(f"[RvasHeader] {name} = 0x{rva:x} is not found in symdb")
+            continue
+
+        proven_cls, prov_kind, is_scrambled = resolve_vtable_owner(symdb, vt, slot_freq)
+        if is_scrambled and proven_cls:
+            notes.append(
+                f"[VtableOwner] symdb 0x{rva:x} has scrambled ??_7 label {vt.name!r}; "
+                f"derived slot overrides prove owner {proven_cls!r}"
+            )
+        if proven_cls is None:
+            notes.append(f"[VtableOwner] {name} (0x{rva:x}) tolerated unlabeled vtable {vt.name!r}")
+            continue
+
+        if not _kvtbl_const_matches_owner(name, proven_cls):
+            errors.append(
+                f"[RvasHeader] {name} = 0x{rva:x} constant name mismatches proven vtable owner "
+                f"{proven_cls!r} ({prov_kind}, symdb label={vt.name!r})"
+            )
+            continue
+
+        claim = doc_claims.get(name)
+        if claim and not _class_matches_claim(proven_cls, claim):
+            errors.append(
+                f"[RvasHeader] {name} = 0x{rva:x} doc-comment claims {claim + '::vftable'!r}, "
+                f"but proven vtable owner is {proven_cls!r} ({prov_kind}, symdb label={vt.name!r})"
+            )
+    return errors, notes
+
+
 def _resolve_vtable_in_symdb(
     symdb: SymDb,
     rva_const_name: Optional[str],
     candidate_classes: Sequence[str],
     vtbl_rvas_by_name: Dict[str, int],
     fallback_stem: Optional[str] = None,
+    effective_vtables: Optional[Dict[int, VtableEntry]] = None,
 ) -> Optional[VtableEntry]:
+    vt_by_rva = effective_vtables if effective_vtables is not None else symdb.vtables_by_rva
     if rva_const_name and rva_const_name in vtbl_rvas_by_name:
-        vt = symdb.vtables_by_rva.get(vtbl_rvas_by_name[rva_const_name])
+        vt = vt_by_rva.get(vtbl_rvas_by_name[rva_const_name])
         if vt is not None:
             return vt
     for cls in candidate_classes:
         entries = symdb.vtables_by_name.get(cls)
         if entries:
-            return entries[0]
+            cand = entries[0]
+            return vt_by_rva.get(cand.rva, cand)
     if fallback_stem:
         norm = fallback_stem.replace("_", "").lower()
         for rname, rrva in vtbl_rvas_by_name.items():
             if rname.startswith("kVtbl") and rname[5:].lower() == norm:
-                vt = symdb.vtables_by_rva.get(rrva)
+                vt = vt_by_rva.get(rrva)
                 if vt is not None:
                     return vt
         for cname, entries in symdb.vtables_by_name.items():
             last_seg = _split_cpp_scope(cname)[-1].lower() if cname else ""
             if last_seg == norm and entries:
-                return entries[0]
+                cand = entries[0]
+                return vt_by_rva.get(cand.rva, cand)
     return None
 
 
@@ -146,6 +541,15 @@ def _has_better_sibling_match(
                 if not next_ch or next_ch.isupper():
                     return True
     return False
+
+
+def _is_ordered_token_subseq(short_toks: Sequence[str], long_toks: Sequence[str]) -> bool:
+    if len(short_toks) < 2 or len(short_toks) >= len(long_toks):
+        return False
+    if short_toks[0] != long_toks[0]:
+        return False
+    it = iter(long_toks)
+    return all(t in it for t in short_toks)
 
 
 def _vtable_slot_compatible(
@@ -214,6 +618,23 @@ def _vtable_slot_compatible(
         if stem_lo.startswith("edit") and method_lo.startswith("get") and stem_lo[4:] == method_lo[3:]:
             return True, "const_overload_icf"
 
+        # Ordered CamelCase token subsequence (e.g. SetDefault -> SetPlayerChoiceToDefault),
+        # requiring >= 2 tokens, matching leading verb token, and no closer sibling constant.
+        stem_toks = _split_camel_tokens(stem_exp)
+        method_toks = _split_camel_tokens(method)
+        if _is_ordered_token_subseq(stem_toks, method_toks):
+            sib_toks_list = [_split_camel_tokens(s) for s in sibling_stems_exp]
+            better_sib = any(
+                sib_t != stem_toks
+                and (
+                    sib_t == method_toks
+                    or (_is_ordered_token_subseq(sib_t, method_toks) and len(sib_t) > len(stem_toks))
+                )
+                for sib_t in sib_toks_list
+            )
+            if not better_sib:
+                return True, "token_subseq"
+
         if _same_vtable_class_family(vt_class, scope_parts):
             saw_same_family = True
 
@@ -228,12 +649,18 @@ def check_vtable_contracts(
     offsets_header: Optional[pathlib.Path] = None,
     abi_header: Optional[pathlib.Path] = None,
     vtbl_rvas_by_name: Optional[Dict[str, int]] = None,
+    win_features_vtables: Optional[Dict[int, List[int]]] = None,
 ) -> Tuple[List[str], List[str], Dict[str, int]]:
     """Validate vtable slot counts, bounds, and semantic slot targets against symdb vtables."""
     errors: List[str] = []
     notes: List[str] = []
     stats = {"vtables_checked": 0, "vtables_skipped": 0, "slots_checked": 0, "violations": 0}
     rva_map = vtbl_rvas_by_name or {}
+    eff_vts, slot_freq = build_effective_vtables(
+        symdb,
+        win_features_vtables=win_features_vtables,
+        header_vtbl_rvas=list(rva_map.values()),
+    )
 
     # Collect (group_label, rva_const, candidate_classes, fallback_stem, slot_count, [(const_name, slot_idx, stem)])
     groups: List[
@@ -284,8 +711,10 @@ def check_vtable_contracts(
             rva_const, cand_classes = _OFFSET_VTBL_PREFIX_MAP[prefix]
             groups.append((f"{abi_header.name}::{prefix}", rva_const, cand_classes, None, None, items))
 
+    all_off_vals: Dict[str, int] = {}
+    off_own: Dict[str, int] = {}
     if offsets_header is not None:
-        _, off_own, _ = parse_header_constexpr_ints(offsets_header, extra_vals=abi_vals)
+        all_off_vals, off_own, _ = parse_header_constexpr_ints(offsets_header, extra_vals=abi_vals)
         off_groups: Dict[str, List[Tuple[str, int, str]]] = {}
         for cname, val in off_own.items():
             if "::" in cname:
@@ -300,7 +729,14 @@ def check_vtable_contracts(
             groups.append((f"{offsets_header.name}::{prefix}", rva_const, cand_classes, None, None, items))
 
     for group_label, rva_const, cand_classes, fallback_stem, slot_count, items in groups:
-        vt = _resolve_vtable_in_symdb(symdb, rva_const, cand_classes, rva_map, fallback_stem=fallback_stem)
+        vt = _resolve_vtable_in_symdb(
+            symdb,
+            rva_const,
+            cand_classes,
+            rva_map,
+            fallback_stem=fallback_stem,
+            effective_vtables=eff_vts,
+        )
         if vt is None or not vt.slots:
             stats["vtables_skipped"] += 1
             reason = "not present in symdb" if vt is None else "has 0 slots in symdb"
@@ -316,11 +752,21 @@ def check_vtable_contracts(
 
         if slot_count is not None:
             if is_dense and slot_count != upper_bound:
-                stats["violations"] += 1
-                errors.append(
-                    f"[VtableContracts] {group_label} kSlotCount={slot_count} mismatches "
-                    f"symdb {vt.name} (0x{vt.rva:x}) slot count {upper_bound}"
-                )
+                if (
+                    slot_count < upper_bound
+                    and vt.confidence == "auto"
+                    and _AUTO_VTBL_LABEL_RE.match(_strip_vftable_suffix(vt.name))
+                ):
+                    notes.append(
+                        f"[VtableContracts] {group_label} kSlotCount={slot_count} tolerated unlabeled "
+                        f"auto vtable overrun against symdb {vt.name} (0x{vt.rva:x}) slot count {upper_bound}"
+                    )
+                else:
+                    stats["violations"] += 1
+                    errors.append(
+                        f"[VtableContracts] {group_label} kSlotCount={slot_count} mismatches "
+                        f"symdb {vt.name} (0x{vt.rva:x}) slot count {upper_bound}"
+                    )
             elif not is_dense and slot_count < upper_bound:
                 stats["violations"] += 1
                 errors.append(
@@ -365,6 +811,101 @@ def check_vtable_contracts(
                     f"[VtableContracts] {group_label}::{cname} (slot {slot_idx}) tolerated ({reason}: {fn_names[0]})"
                 )
 
+    # World Congress 16-vtable array, anti-diagonal override & ResolutionTargetType cross-check
+    if "kVtblResTargetBase" in rva_map:
+        base_rva = rva_map["kVtblResTargetBase"]
+        submit_active_rvas = set()
+        getposs_active_rvas = set()
+        checked_congress_vts = 0
+        for vname, vrva in sorted(rva_map.items()):
+            if not (vname.startswith("kVtblRes") and vname.endswith("Target") and vname != "kVtblResTargetBase"):
+                continue
+            stats["slots_checked"] += 1
+            if vrva < base_rva or (vrva - base_rva) % _CONGRESS_RES_VTBL_STRIDE != 0:
+                stats["violations"] += 1
+                errors.append(
+                    f"[VtableContracts] {vname} = 0x{vrva:x} is not aligned to "
+                    f"kVtblResTargetBase (0x{base_rva:x}) + i * 0x{_CONGRESS_RES_VTBL_STRIDE:x}"
+                )
+                continue
+            idx = (vrva - base_rva) // _CONGRESS_RES_VTBL_STRIDE
+            if not (0 <= idx < _CONGRESS_RES_VTBL_COUNT):
+                stats["violations"] += 1
+                errors.append(
+                    f"[VtableContracts] {vname} = 0x{vrva:x} yields out-of-range "
+                    f"ResolutionTargetType index {idx} (expected 0..{_CONGRESS_RES_VTBL_COUNT - 1})"
+                )
+                continue
+            vt = eff_vts.get(vrva)
+            if vt is None or len(vt.slots) != 47:
+                continue
+            smap = dict(vt.slots)
+            if not all(k in smap for k in range(47)):
+                continue
+            checked_congress_vts += 1
+            sub_idx = 21 - idx
+            gp_idx = 39 - idx
+            sub_target = smap[sub_idx]
+            gp_target = smap[gp_idx]
+            other_subs = {smap[k] for k in range(6, 22) if k != sub_idx}
+            other_gps = {smap[k] for k in range(24, 40) if k != gp_idx}
+            if sub_target in other_subs:
+                stats["violations"] += 1
+                errors.append(
+                    f"[VtableContracts] {vname} (index {idx}, 0x{vrva:x}) fails SubmitTarget "
+                    f"anti-diagonal check: slot[{sub_idx}] (0x{sub_target:x}) is not unique in slots[6..21]"
+                )
+            else:
+                submit_active_rvas.add(sub_target)
+            if gp_target in other_gps:
+                stats["violations"] += 1
+                errors.append(
+                    f"[VtableContracts] {vname} (index {idx}, 0x{vrva:x}) fails GetPossibleResolutionTargetsFor "
+                    f"anti-diagonal check: slot[{gp_idx}] (0x{gp_target:x}) is not unique in slots[24..39]"
+                )
+            else:
+                getposs_active_rvas.add(gp_target)
+
+        if checked_congress_vts >= 2:
+            if len(submit_active_rvas) > 1:
+                stats["violations"] += 1
+                errors.append(
+                    f"[VtableContracts] Resolution*Target vtables disagree on SubmitTarget "
+                    f"anti-diagonal override RVAs: {[hex(x) for x in sorted(submit_active_rvas)]}"
+                )
+            if len(getposs_active_rvas) > 1:
+                stats["violations"] += 1
+                errors.append(
+                    f"[VtableContracts] Resolution*Target vtables disagree on GetPossibleResolutionTargetsFor "
+                    f"anti-diagonal override RVAs: {[hex(x) for x in sorted(getposs_active_rvas)]}"
+                )
+
+        if offsets_header is not None:
+            res_type_items: List[Tuple[str, int]] = []
+            for cname, val in off_own.items():
+                if "::" not in cname and cname.startswith("kResTargetType") and len(cname) > len("kResTargetType"):
+                    res_type_items.append((cname[len("kResTargetType") :], val))
+            hdr_enums = _parse_header_enums(offsets_header, all_off_vals)
+            for item_name, item_val, _ in hdr_enums.get("ResolutionTargetType", []):
+                res_type_items.append((item_name, item_val))
+            for item_name, idx in res_type_items:
+                if item_name in ("None", "Invalid", "Count") or not (0 <= idx < _CONGRESS_RES_VTBL_COUNT):
+                    continue
+                target_vrva = base_rva + idx * _CONGRESS_RES_VTBL_STRIDE
+                vt = eff_vts.get(target_vrva)
+                if vt is None:
+                    continue
+                proven_cls, prov_kind, _ = resolve_vtable_owner(symdb, vt, slot_freq)
+                if proven_cls is None or prov_kind == "untyped":
+                    continue
+                stats["slots_checked"] += 1
+                if not _kvtbl_const_matches_owner(f"kVtblRes{item_name}Target", proven_cls):
+                    stats["violations"] += 1
+                    errors.append(
+                        f"[VtableContracts] {offsets_header.name} ResolutionTargetType::{item_name} = {idx} "
+                        f"(0x{target_vrva:x}) mismatches proven vtable owner {proven_cls!r}"
+                    )
+
     return errors, notes, stats
 
 
@@ -403,6 +944,8 @@ _ENUM_TIL_MAP: Dict[str, str] = {
     "MilitaryFormationType": "MilitaryFormationTypes",
     "PlayerOpReqMode": "QueueInsertMode",
     "BuildQueueInsertMode": "InsertMode",
+    "CityTransferType": "CityTransferTypes",
+    "DiplomaticVisibilityType": "DiplomaticVisibilityTypes",
 }
 
 _ENUM_SYNONYMS: Dict[Tuple[str, str], Tuple[str, ...]] = {
@@ -412,6 +955,40 @@ _ENUM_SYNONYMS: Dict[Tuple[str, str], Tuple[str, ...]] = {
     ("MilitaryFormationType", "Standard"): ("STANDARD_FORMATION", "STANDARD_MILITARY_FORMATION"),
     ("MilitaryFormationType", "CorpsOrFleet"): ("CORPS_FORMATION", "CORPS_MILITARY_FORMATION"),
     ("MilitaryFormationType", "ArmyOrArmada"): ("ARMY_FORMATION", "ARMY_MILITARY_FORMATION"),
+    ("BuildQueueInsertMode", "Default"): ("APPEND",),
+    ("ArtifactType", "GoodyHut"): ("GOODY_HUT_TRIGGERED",),
+    ("ArtifactType", "BarbarianCamp"): ("BARBARIAN_CAMP_DESTROYED",),
+    ("ArtifactType", "HeroicRelic"): ("HERO_DIED",),
+    ("QuestState", "None"): ("INACTIVE",),
+}
+
+_DWARF_ENUM_MAP: Dict[str, str] = {
+    "ActionTypes": "GameCore::ActionTypes",
+    "SlotStatus": "GameCore::SlotStatus",
+    "DirectionTypes": "GameCore::DirectionTypes",
+    "FlowDirectionTypes": "GameCore::FlowDirectionTypes",
+    "TurnPhaseTypes": "GameCore::TurnPhaseTypes",
+    "VariantValueType": "Data::VariantValueType",
+    "EndTurnBlockingTypes": "GameCore::EndTurnBlockingTypes",
+    "DealProposalAction": "GameCore::Diplomacy::Deal::ProposalAction",
+    "DealValidationResult": "GameCore::Diplomacy::Deal::ValidationResult",
+    "DealDirection": "GameCore::AI::DealDirection",
+    "BuildQueueInsertMode": "GameCore::City::Operations::Request::InsertMode",
+    "PlayerOpReqMode": "GameCore::Player::Operations::Request::InsertMode",
+    "CityDestroyDirective": "GameCore::City::Commands::XP1::Destroy::DirectiveTypes",
+    "EspionageResultType": "GameCore::Rules::EspionageResultTypes",
+    "ArtifactType": "GameCore::Game::ArtifactType",
+    "QuestState": "GameCore::Quests::QuestStates",
+    "YieldType": "GameCore::YieldTypes",
+    "MilitaryFormationType": "GameCore::MilitaryFormationTypes",
+    "RequirementResult": "GameEffects::RequirementState",
+    "CityTransferType": "GameCore::CityTransferTypes",
+    "DiplomaticVisibilityType": "GameCore::DiplomaticVisibilityTypes",
+    "ResourceAmountSource": "GameCore::ResourceOwnershipTypes",
+}
+
+_DWARF_POD_PREFIX_STRUCT_MAP: Dict[str, str] = {
+    "UnitInitializationParameters": "GameCore::Unit::InitializationParameters",
 }
 
 _UNIT_SUBOBJECT_PREFIXES = (
@@ -519,6 +1096,16 @@ def _match_til_enum_key(
     if hash_str and hash_str in til_vals:
         return hash_str
 
+    if enumerator in til_vals:
+        return enumerator
+
+    dvt_candidates = [f"dvt_{enumerator}"]
+    if enumerator:
+        dvt_candidates.append(f"dvt_{enumerator[0].lower() + enumerator[1:]}")
+    for dvt_key in dvt_candidates:
+        if dvt_key in til_vals:
+            return dvt_key
+
     upper = _camel_to_upper_snake(enumerator)
     if upper in til_vals:
         return upper
@@ -527,15 +1114,22 @@ def _match_til_enum_key(
         if syn in til_vals:
             return syn
 
-    # Handle None -> NO_* and Count -> NUM_*_TYPES
+    # Handle Invalid -> NO_*, None -> *_NONE (preferred) then NO_*, Count -> NUM_* (prefer *_TYPES)
+    if enumerator == "Invalid":
+        no_matches = sorted((k for k in til_vals if k.startswith("NO_")), key=lambda k: (len(k), k))
+        if no_matches:
+            return no_matches[0]
     if enumerator == "None":
+        none_suffix = sorted((k for k in til_vals if k.endswith("_NONE")), key=lambda k: (len(k), k))
+        if none_suffix:
+            return none_suffix[0]
         no_matches = sorted((k for k in til_vals if k.startswith("NO_")), key=lambda k: (len(k), k))
         if no_matches:
             return no_matches[0]
     if enumerator == "Count":
         cnt_matches = sorted(
-            (k for k in til_vals if k.startswith("NUM_") and k.endswith("_TYPES")),
-            key=lambda k: (len(k), k),
+            (k for k in til_vals if k.startswith("NUM_")),
+            key=lambda k: (0 if k.endswith("_TYPES") else 1, len(k), k),
         )
         if cnt_matches:
             return cnt_matches[0]
@@ -546,6 +1140,7 @@ def _match_til_enum_key(
         k
         for k in til_vals
         if not (k.endswith("_MASK") and not upper.endswith("_MASK"))
+        and not k.startswith("HASH_")
         and k.endswith("_" + upper)
     ]
     if suffix_matches:
@@ -918,5 +1513,346 @@ def _check_unit_offsets_against_til(
                 f"[TilTypes] {header_name} {cname} = 0x{val:x} mismatches TIL GameCore::Unit::Instance::{tname} "
                 f"(+0x{int(matched_fld['offset']):x}, {matched_fld.get('type_display', '')})"
             )
+
+
+# ---------------------------------------------------------------------------
+# Extension 5: MakeHash comment verification, Linux DWARF types & GAME_RULES.md
+# ---------------------------------------------------------------------------
+
+def check_header_hash_comments(
+    host_abi_header: Optional[pathlib.Path] = None,
+    offsets_header: Optional[pathlib.Path] = None,
+) -> List[str]:
+    """Verify `kHash*` constant values match `MakeHash("...")` or `0xXXXXXXXX` doc-comments."""
+    errors: List[str] = []
+    for hdr in (host_abi_header, offsets_header):
+        if hdr is None:
+            continue
+        _, own_vals, own_comms = parse_header_constexpr_ints(hdr)
+        for cname, val in own_vals.items():
+            if "::" in cname or not cname.startswith("kHash"):
+                continue
+            comm = own_comms.get(cname, "").strip()
+            if not comm:
+                continue
+            mh = re.search(r'MakeHash\(\s*"([^"]*)"\s*\)', comm)
+            if mh:
+                expected = _civ_make_hash(mh.group(1))
+                if (val & 0xFFFFFFFF) != expected:
+                    errors.append(
+                        f"[HashComments] {hdr.name} {cname} = 0x{val & 0xFFFFFFFF:08x} "
+                        f"mismatches comment MakeHash({mh.group(1)!r}) = 0x{expected:08x}"
+                    )
+                continue
+            hm = re.match(r"^0x([0-9a-fA-F]{8})[uU]?\b", comm)
+            if hm:
+                expected = int(hm.group(1), 16)
+                if (val & 0xFFFFFFFF) != expected:
+                    errors.append(
+                        f"[HashComments] {hdr.name} {cname} = 0x{val & 0xFFFFFFFF:08x} "
+                        f"mismatches comment hex literal 0x{expected:08x}"
+                    )
+    return errors
+
+
+def load_dwarf_types(path: pathlib.Path) -> Dict[str, Any]:
+    """Load Linux DWARF reference types JSON (`enums` and `structs` with `linux_offset`)."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or ("structs" not in data and "enums" not in data):
+        raise ValueError(f"invalid DWARF types JSON schema in {path} (expected 'structs'/'enums')")
+    return data
+
+
+def check_dwarf_types(
+    dwarf_data: Dict[str, Any],
+    host_abi_header: Optional[pathlib.Path] = None,
+    abi_header: Optional[pathlib.Path] = None,
+    offsets_header: Optional[pathlib.Path] = None,
+) -> Tuple[List[str], List[str], Dict[str, int]]:
+    """Cross-check header enums and pure-POD prefix struct offsets against Linux DWARF JSON.
+
+    Never compares `linux_size` on structs with platform-dependent tail padding or STL containers.
+    """
+    errors: List[str] = []
+    notes: List[str] = []
+    stats = {
+        "structs_checked": 0,
+        "offsets_checked": 0,
+        "enums_checked": 0,
+        "enum_values_checked": 0,
+        "violations": 0,
+    }
+
+    dw_structs: Dict[str, Any] = dwarf_data.get("structs", {}) if isinstance(dwarf_data.get("structs"), dict) else {}
+    dw_enums: Dict[str, Any] = dwarf_data.get("enums", {}) if isinstance(dwarf_data.get("enums"), dict) else {}
+
+    shared_vals: Dict[str, int] = {}
+    header_vals: Dict[pathlib.Path, Tuple[Dict[str, int], Dict[str, int], Dict[str, str]]] = {}
+    for hdr in (abi_header, host_abi_header, offsets_header):
+        if hdr is not None:
+            all_v, own_v, comm = parse_header_constexpr_ints(hdr, extra_vals=shared_vals)
+            shared_vals.update(all_v)
+            header_vals[hdr] = (all_v, own_v, comm)
+
+    # 1. Enums across headers
+    for hdr in (host_abi_header, abi_header, offsets_header):
+        if hdr is None:
+            continue
+        all_v = header_vals[hdr][0]
+        hdr_enums = _parse_header_enums(hdr, all_v)
+        for ename, entries in hdr_enums.items():
+            dw_ename = _DWARF_ENUM_MAP.get(ename)
+            if dw_ename is None or dw_ename not in dw_enums:
+                notes.append(f"[DwarfTypes] skipped enum {hdr.name}::{ename} (not in DWARF map)")
+                continue
+            denum = dw_enums[dw_ename]
+            dvals = denum.get("values", {}) if isinstance(denum, dict) else {}
+            if not isinstance(dvals, dict) or not dvals:
+                notes.append(f"[DwarfTypes] skipped empty DWARF enum {dw_ename} for {ename}")
+                continue
+            stats["enums_checked"] += 1
+            for item_name, item_val, hash_str in entries:
+                dkey = _match_til_enum_key(ename, item_name, hash_str, dvals)
+                if dkey is None:
+                    notes.append(f"[DwarfTypes] skipped {ename}::{item_name} (no matching key in DWARF {dw_ename})")
+                    continue
+                stats["enum_values_checked"] += 1
+                dval = int(dvals[dkey])
+                if (item_val & 0xFFFFFFFF) != (dval & 0xFFFFFFFF):
+                    stats["violations"] += 1
+                    errors.append(
+                        f"[DwarfTypes] {hdr.name} enum {ename}::{item_name} = {item_val} (0x{item_val & 0xFFFFFFFF:x}) "
+                        f"mismatches DWARF {dw_ename}::{dkey} = {dval} (0x{dval & 0xFFFFFFFF:x})"
+                    )
+
+    # 2. Pure-POD prefix struct offset allowlist (no linux_size comparison!)
+    for hdr in (host_abi_header, abi_header, offsets_header):
+        if hdr is None:
+            continue
+        all_v = header_vals[hdr][0]
+        pod_asserts = _parse_header_pod_asserts(hdr, all_v)
+        for sname, dw_sname in _DWARF_POD_PREFIX_STRUCT_MAP.items():
+            info = pod_asserts.get(sname)
+            if not info or not info.get("offsets"):
+                continue
+            dw_st = dw_structs.get(dw_sname)
+            if not isinstance(dw_st, dict):
+                notes.append(f"[DwarfTypes] skipped POD prefix struct {sname} ({dw_sname} not in DWARF)")
+                continue
+            dw_by_off = {
+                int(f["linux_offset"]): f
+                for f in dw_st.get("fields", [])
+                if isinstance(f, dict) and "linux_offset" in f
+            }
+            stats["structs_checked"] += 1
+            for fname, foff in info["offsets"].items():
+                if fname.lower().startswith("pad"):
+                    continue
+                stats["offsets_checked"] += 1
+                dfld = dw_by_off.get(foff)
+                if dfld is None:
+                    stats["violations"] += 1
+                    errors.append(
+                        f"[DwarfTypes] {hdr.name} offsetof({sname}, {fname}) == 0x{foff:x} "
+                        f"has no matching linux_offset in DWARF {dw_sname}"
+                    )
+                else:
+                    dname = str(dfld.get("name", ""))
+                    if not _pod_field_name_compatible(fname, dname):
+                        stats["violations"] += 1
+                        errors.append(
+                            f"[DwarfTypes] {hdr.name} {sname}::{fname} (+0x{foff:x}) "
+                            f"mismatches DWARF {dw_sname}::{dname} (+0x{foff:x})"
+                        )
+
+    # 3. Trade::Route pure-POD prefix (< 0x28, excluding sub-field .id at +0x0C inside m_kTraderUnit)
+    if offsets_header is not None:
+        tr_st = dw_structs.get("GameCore::Trade::Route")
+        if isinstance(tr_st, dict):
+            _, off_own, _ = header_vals[offsets_header]
+            tr_by_off = {
+                int(f["linux_offset"]): f
+                for f in tr_st.get("fields", [])
+                if isinstance(f, dict) and "linux_offset" in f
+            }
+            tr_items = [
+                (cname, val)
+                for cname, val in off_own.items()
+                if "::" not in cname
+                and cname.startswith("kOffTradeRoute")
+                and 0 <= val < 0x28
+                and not (val == 0x0C and cname.endswith("UnitId"))
+            ]
+            if tr_items:
+                stats["structs_checked"] += 1
+                for cname, val in tr_items:
+                    stats["offsets_checked"] += 1
+                    dfld = tr_by_off.get(val)
+                    if dfld is None:
+                        stats["violations"] += 1
+                        errors.append(
+                            f"[DwarfTypes] {offsets_header.name} {cname} = 0x{val:x} "
+                            f"has no matching linux_offset in DWARF GameCore::Trade::Route"
+                        )
+                        continue
+                    dname = str(dfld.get("name", ""))
+                    stem = cname[len("kOffTradeRoute") :]
+                    if not _pod_field_name_compatible(stem, dname):
+                        stem_toks = [t for t in _split_camel_tokens(stem) if len(t) >= 3]
+                        d_clean = _strip_hungarian_prefix(dname).lower()
+                        if not (stem_toks and any(tok in d_clean for tok in stem_toks)):
+                            stats["violations"] += 1
+                            errors.append(
+                                f"[DwarfTypes] {offsets_header.name} {cname} = 0x{val:x} "
+                                f"mismatches DWARF GameCore::Trade::Route::{dname} (+0x{val:x})"
+                            )
+
+    return errors, notes, stats
+
+
+_DOC_LABEL_EXPAND_MAP = (
+    ("UnitOp", "Unit::Operations"),
+    ("ResolutionGov", "ResolutionGovernmentTarget"),
+)
+
+
+def _doc_label_matches_symdb(doc_label: str, symdb_names: Sequence[str]) -> bool:
+    if not symdb_names:
+        return False
+    exp_label = doc_label
+    for short, full in _DOC_LABEL_EXPAND_MAP:
+        if short in exp_label and full not in exp_label:
+            exp_label = exp_label.replace(short, full)
+    doc_parts = _split_cpp_scope(exp_label)
+    if not doc_parts:
+        return False
+    doc_method = _strip_overload_and_templates(doc_parts[-1]).lower()
+    for raw_name in symdb_names:
+        cand = raw_name[2:] if raw_name.startswith("j_") else raw_name
+        sym_parts = _split_cpp_scope(cand)
+        if not sym_parts:
+            continue
+        sym_method = _strip_overload_and_templates(sym_parts[-1]).lower()
+        if sym_method == doc_method:
+            return True
+        if len(doc_method) >= 6 and (sym_method.startswith(doc_method) or doc_method.startswith(sym_method)):
+            return True
+        # Allow short class alias matching last scope segment (e.g. Unit::Operations::CanStart vs CanStart)
+        if len(doc_parts) >= 2 and sym_method == doc_method:
+            return True
+    return False
+
+
+def check_game_rules_doc(
+    doc_path: pathlib.Path,
+    rvas_header: Optional[pathlib.Path] = None,
+    offsets_header: Optional[pathlib.Path] = None,
+    abi_header: Optional[pathlib.Path] = None,
+    host_abi_header: Optional[pathlib.Path] = None,
+    symdb: Optional[SymDb] = None,
+) -> Tuple[List[str], List[str], Dict[str, int]]:
+    """Cross-check GAME_RULES.md detour table rows, inline k* constants, and function RVAs."""
+    errors: List[str] = []
+    notes: List[str] = []
+    stats = {"detours_checked": 0, "refs_checked": 0, "violations": 0}
+
+    func_rvas_set = set()
+    const_map: Dict[str, int] = {}
+    if rvas_header is not None:
+        frvas, vrvas, drvas = parse_rvas_header(rvas_header)
+        for n, v in frvas:
+            func_rvas_set.add(v)
+            const_map[n] = v
+        for n, v in vrvas:
+            const_map[n] = v
+        for n, v in drvas:
+            const_map[n] = v
+    shared_vals: Dict[str, int] = dict(const_map)
+    for hdr in (abi_header, host_abi_header, offsets_header):
+        if hdr is not None:
+            all_v, own_v, _ = parse_header_constexpr_ints(hdr, extra_vals=shared_vals)
+            shared_vals.update(all_v)
+            for k, v in own_v.items():
+                const_map[k] = v
+                if "::" in k:
+                    const_map.setdefault(k.split("::")[-1], v)
+
+    text = doc_path.read_text(encoding="utf-8")
+    ignored_consts = frozenset({"kChoiceAbort", "kChoiceBack", "kChoiceEndTurn"})
+
+    detour_row_re = re.compile(
+        r"^\|\s*[^|]*\|\s*`([A-Za-z0-9_:]+)`\s*\|\s*`(0x[0-9A-Fa-f]{5,6})`\s*\|",
+        re.M,
+    )
+    const_cite_re = re.compile(
+        r"`(k[A-Za-z0-9_]+)`\s*(?:[^`\n]{0,20})?\(`(0x[0-9A-Fa-f]+)u?`\)"
+    )
+    fn_cite_re = re.compile(
+        r"`([A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+)`\s*\(`(0x[0-9A-Fa-f]{5,6})`\)"
+    )
+
+    for m in detour_row_re.finditer(text):
+        label, hex_rva = m.group(1), m.group(2)
+        rva = int(hex_rva, 16)
+        stats["detours_checked"] += 1
+        if rvas_header is not None and rva not in func_rvas_set:
+            stats["violations"] += 1
+            errors.append(
+                f"[GameRulesDoc] detour table {label} ({hex_rva}) is not in {rvas_header.name}"
+            )
+        if symdb is not None:
+            funcs = symdb.functions_at(rva)
+            if not funcs:
+                stats["violations"] += 1
+                errors.append(
+                    f"[GameRulesDoc] detour table {label} ({hex_rva}) is not a function in symdb"
+                )
+            elif not _doc_label_matches_symdb(label, [f.demangled for f in funcs if f.demangled]):
+                stats["violations"] += 1
+                errors.append(
+                    f"[GameRulesDoc] detour table {label} ({hex_rva}) mismatches symdb "
+                    f"{' | '.join(f.demangled for f in funcs[:3])!r}"
+                )
+
+    for m in const_cite_re.finditer(text):
+        cname, hex_val = m.group(1), m.group(2)
+        if cname in ignored_consts:
+            continue
+        doc_val = int(hex_val, 16)
+        stats["refs_checked"] += 1
+        if cname not in const_map:
+            notes.append(f"[GameRulesDoc] skipped unknown inline constant {cname} ({hex_val})")
+            continue
+        if (const_map[cname] & 0xFFFFFFFFFFFFFFFF) != doc_val:
+            stats["violations"] += 1
+            errors.append(
+                f"[GameRulesDoc] constant {cname} documented as {hex_val}, "
+                f"but header defines 0x{const_map[cname]:x}"
+            )
+
+    for m in fn_cite_re.finditer(text):
+        label, hex_rva = m.group(1), m.group(2)
+        rva = int(hex_rva, 16)
+        stats["refs_checked"] += 1
+        if rvas_header is not None and rva not in func_rvas_set:
+            stats["violations"] += 1
+            errors.append(
+                f"[GameRulesDoc] function citation {label} ({hex_rva}) is not in {rvas_header.name}"
+            )
+        if symdb is not None:
+            funcs = symdb.functions_at(rva)
+            if not funcs:
+                stats["violations"] += 1
+                errors.append(
+                    f"[GameRulesDoc] function citation {label} ({hex_rva}) is not a function in symdb"
+                )
+            elif not _doc_label_matches_symdb(label, [f.demangled for f in funcs if f.demangled]):
+                stats["violations"] += 1
+                errors.append(
+                    f"[GameRulesDoc] function citation {label} ({hex_rva}) mismatches symdb "
+                    f"{' | '.join(f.demangled for f in funcs[:3])!r}"
+                )
+
+    return errors, notes, stats
 
 

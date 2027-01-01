@@ -22,7 +22,16 @@ from .cpp_parse import (
     parse_rvas_header,
 )
 from .symdb_model import SymDb, load_symdb
-from .vtable_til import check_til_types, check_vtable_contracts, load_til_types
+from .vtable_til import (
+    check_dwarf_types,
+    check_game_rules_doc,
+    check_header_hash_comments,
+    check_til_types,
+    check_vtable_contracts,
+    load_dwarf_types,
+    load_til_types,
+    load_win_features_vtables,
+)
 
 # ---------------------------------------------------------------------------
 # CLI orchestration
@@ -41,10 +50,16 @@ def run_checks(
     offsets_header: Optional[pathlib.Path] = None,
     abi_header: Optional[pathlib.Path] = None,
     til_types_path: Optional[pathlib.Path] = None,
+    win_features_path: Optional[pathlib.Path] = None,
+    dwarf_types_path: Optional[pathlib.Path] = None,
+    game_rules_doc: Optional[pathlib.Path] = None,
     verbose: bool = False,
     quiet: bool = False,
 ) -> int:
     symdb: Optional[SymDb] = load_symdb(symdb_path) if symdb_path is not None else None
+    wf_vtables: Optional[Dict[int, List[int]]] = (
+        load_win_features_vtables(win_features_path) if win_features_path is not None else None
+    )
     all_errors: List[str] = []
     all_warnings: List[str] = []
     all_notes: List[str] = []
@@ -92,12 +107,16 @@ def run_checks(
             vtbl_rvas_by_name = {name: val for name, val in vtbl_rvas}
             if check_doc_sigs or rva_callsites:
                 rva_doc_sigs = parse_rva_doc_sigs(rvas_header)
+            vtbl_notes: List[str] = []
             errs, fn_cnt, vtbl_cnt, data_cnt = check_rvas_header(
                 symdb,
                 rvas_header,
                 parsed_rvas=(func_rvas, vtbl_rvas, data_rvas),
+                win_features_vtables=wf_vtables,
+                notes_out=vtbl_notes,
             )
             all_errors.extend(errs)
+            all_notes.extend(vtbl_notes)
             summary_parts.append(f"RvasHeader={fn_cnt} funcs + {vtbl_cnt} vtables + {data_cnt} data")
 
     if check_doc_sigs:
@@ -149,6 +168,7 @@ def run_checks(
             offsets_header=offsets_header,
             abi_header=abi_header,
             vtbl_rvas_by_name=vtbl_rvas_by_name,
+            win_features_vtables=wf_vtables,
         )
         all_errors.extend(errs)
         all_notes.extend(notes)
@@ -176,6 +196,48 @@ def run_checks(
                 f"TilTypes={tstats['structs_checked']} structs + {tstats['offsets_checked']} offsets + "
                 f"{tstats['enums_checked']} enums ({tstats['enum_values_checked']} vals)"
             )
+
+    if dwarf_types_path is not None:
+        if not any((host_abi_header, abi_header, offsets_header)):
+            all_errors.append(
+                "[DwarfTypes] --dwarf-types requires at least one of --host-abi-header, --abi-header, or --offsets-header"
+            )
+        else:
+            dwarf_data = load_dwarf_types(dwarf_types_path)
+            errs, notes, dstats = check_dwarf_types(
+                dwarf_data,
+                host_abi_header=host_abi_header,
+                abi_header=abi_header,
+                offsets_header=offsets_header,
+            )
+            all_errors.extend(errs)
+            all_notes.extend(notes)
+            summary_parts.append(
+                f"DwarfTypes={dstats['structs_checked']} structs + {dstats['offsets_checked']} offsets + "
+                f"{dstats['enums_checked']} enums ({dstats['enum_values_checked']} vals)"
+            )
+
+    if host_abi_header is not None or offsets_header is not None:
+        hash_errs = check_header_hash_comments(
+            host_abi_header=host_abi_header,
+            offsets_header=offsets_header,
+        )
+        all_errors.extend(hash_errs)
+
+    if game_rules_doc is not None:
+        errs, notes, gstats = check_game_rules_doc(
+            game_rules_doc,
+            rvas_header=rvas_header,
+            offsets_header=offsets_header,
+            abi_header=abi_header,
+            host_abi_header=host_abi_header,
+            symdb=symdb,
+        )
+        all_errors.extend(errs)
+        all_notes.extend(notes)
+        summary_parts.append(
+            f"GameRulesDoc={gstats['detours_checked']} detours + {gstats['refs_checked']} refs"
+        )
 
     if not quiet:
         if verbose:
@@ -241,6 +303,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         type=pathlib.Path,
         help="Path to companion ida_til_types.json dump for struct/offset/enum cross-checks",
     )
+    parser.add_argument(
+        "--win-features",
+        type=pathlib.Path,
+        help="Path to Ghidra win_features.json dump for /GR- vtable boundary & slot recovery",
+    )
+    parser.add_argument(
+        "--dwarf-types",
+        type=pathlib.Path,
+        help="Path to Linux DWARF types JSON for enum and pure-POD prefix struct offset checks",
+    )
+    parser.add_argument(
+        "--game-rules-doc",
+        type=pathlib.Path,
+        help="Path to GAME_RULES.md for detour table, constant, and function RVA cross-checks",
+    )
     parser.add_argument("--run-self-tests", action="store_true", help="Run built-in unit tests and exit")
     parser.add_argument("-v", "--verbose", action="store_true", help="Print informational notes")
     args = parser.parse_args(argv)
@@ -250,8 +327,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
         return run_self_tests()
 
-    if args.symdb is None and args.til_types is None:
-        parser.error("--symdb is required unless --run-self-tests (or standalone --til-types) is specified")
+    if args.symdb is None and args.til_types is None and args.dwarf_types is None and args.game_rules_doc is None:
+        parser.error("--symdb is required unless --run-self-tests (or standalone --til-types/--dwarf-types/--game-rules-doc) is specified")
 
     if not any(
         [
@@ -266,11 +343,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             args.offsets_header,
             args.abi_header,
             args.til_types,
+            args.dwarf_types,
+            args.game_rules_doc,
         ]
     ):
         parser.error(
             "at least one of --gamecore-targets, --profiler-targets, --modules-dir, --rvas-header, "
-            "--rva-detours, --rva-callsites, --host-abi-header, --offsets-header, --abi-header, or --til-types is required"
+            "--rva-detours, --rva-callsites, --host-abi-header, --offsets-header, --abi-header, "
+            "--til-types, --dwarf-types, or --game-rules-doc is required"
         )
 
     return run_checks(
@@ -286,6 +366,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         offsets_header=args.offsets_header,
         abi_header=args.abi_header,
         til_types_path=args.til_types,
+        win_features_path=args.win_features,
+        dwarf_types_path=args.dwarf_types,
+        game_rules_doc=args.game_rules_doc,
         verbose=args.verbose,
     )
 

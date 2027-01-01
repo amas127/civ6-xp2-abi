@@ -8,7 +8,7 @@ All Python scripts under `tools/` use the Python 3 standard library only (zero t
 |---|---|
 | `symdb_check.py` | Validates a `civ6-symdb/1.0` JSON file against contract rules `SYM001`–`SYM008` (schema, `content_sha256`, section/RVA bounds, uniqueness/sorting, LL(1) type grammar, Win64 ABI invariants, optional `--deep-mangled`). |
 | `symdb_merge.py` | Implements `SYM009` overlay merging (target fingerprint verification, monotonic confidence precedence without downgrading `verified` entries unless `--allow-downgrade`, tombstones, string-pool remapping, canonical hashing, post-merge validation) and legacy v4 conversion (`convert-legacy`). |
-| `check_symdb_contracts.py` | Thin CLI entrypoint backed by the stdlib-only `tools/symdb_contracts/` package (`msvc_mangle`, `symdb_model`, `cpp_parse`, `abi_match`, `vtable_til`, `cli`, `self_tests`); cross-checks headers, profiler probes, detour typedefs, RVA call sites, vtable slots, globals, and optional TIL struct/offset/enum dumps against an external `symdb.json` / `ida_til_types.json`. |
+| `check_symdb_contracts.py` | Thin CLI entrypoint backed by the stdlib-only `tools/symdb_contracts/` package (`msvc_mangle`, `symdb_model`, `cpp_parse`, `abi_match`, `vtable_til`, `cli`, `self_tests`); cross-checks headers (including `kHash*` `MakeHash` / hex comment consistency), profiler probes, detour typedefs, RVA call sites, vtable ownership/slots, globals, and optional TIL / Ghidra `win_features` / Linux DWARF / `GAME_RULES.md` dumps against an external `symdb.json`. |
 
 ### Common Commands
 
@@ -31,6 +31,19 @@ python3 tools/symdb_check.py merged.symdb.json
 python3 tools/check_symdb_contracts.py \
   --symdb merged.symdb.json \
   --til-types ida_til_types.json \
+  --rvas-header include/civ6_xp2_abi/GameCoreXP2Rvas.h \
+  --check-rva-doc-sigs \
+  --host-abi-header include/civ6_xp2_abi/GameCoreXP2HostAbi.h \
+  --abi-header include/civ6_xp2_abi/GameCoreXP2Abi.h \
+  --offsets-header include/civ6_xp2_abi/GameCoreXP2Offsets.h
+
+# Full verification with optional /GR- vtable boundaries, Linux DWARF types, and GAME_RULES.md
+python3 tools/check_symdb_contracts.py \
+  --symdb merged.symdb.json \
+  --win-features win_features.json \
+  --til-types ida_til_types.json \
+  --dwarf-types linux_dwarf_types.json \
+  --game-rules-doc GAME_RULES.md \
   --rvas-header include/civ6_xp2_abi/GameCoreXP2Rvas.h \
   --check-rva-doc-sigs \
   --host-abi-header include/civ6_xp2_abi/GameCoreXP2HostAbi.h \

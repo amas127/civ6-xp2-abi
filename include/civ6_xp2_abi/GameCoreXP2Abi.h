@@ -278,4 +278,62 @@ static_assert(offsetof(VisibilityLayerRaw, count) == visibility_layer::kCount,
 static_assert(offsetof(VisibilityLayerRaw, vals) == visibility_layer::kVals,
               "VisibilityLayerRaw::vals offset mismatch");
 
+// GameCore::Unit::InitializationParameters (28 B POD struct for Player::Units::Create)
+struct UnitInitializationParameters {
+    int32_t     templateType = -1;                           // +0x00 m_eTemplate (-1 = default)
+    int32_t     unitType     = -1;                           // +0x04 m_eUnitTypeHash (UnitTypes index or MakeHash("UNIT_*"))
+    int32_t     unitId       = -1;                           // +0x08 m_uiID (-1 = allocate fresh ID)
+    int32_t     formationId  = -1;                           // +0x0C m_uiFormationID (-1 = none)
+    ComponentID cityId       = {-1, kComponentTypeCity, -1}; // +0x10 m_CityID (componentType = kComponentTypeCity)
+    uint8_t     doNotName    = 0u;                           // +0x18 m_bDoNotName
+    uint8_t     startsLevied = 0u;                           // +0x19 m_StartsLevied
+    uint8_t     pad[2]       = {};                           // +0x1A tail padding
+};
+static_assert(sizeof(UnitInitializationParameters) == 28, "UnitInitializationParameters must be 28 bytes");
+static_assert(alignof(UnitInitializationParameters) == 4, "UnitInitializationParameters must be 4-byte aligned");
+static_assert(offsetof(UnitInitializationParameters, templateType) == 0x00,
+              "UnitInitializationParameters::templateType offset mismatch");
+static_assert(offsetof(UnitInitializationParameters, unitType) == 0x04,
+              "UnitInitializationParameters::unitType offset mismatch");
+static_assert(offsetof(UnitInitializationParameters, unitId) == 0x08,
+              "UnitInitializationParameters::unitId offset mismatch");
+static_assert(offsetof(UnitInitializationParameters, formationId) == 0x0C,
+              "UnitInitializationParameters::formationId offset mismatch");
+static_assert(offsetof(UnitInitializationParameters, cityId) == 0x10,
+              "UnitInitializationParameters::cityId offset mismatch");
+static_assert(offsetof(UnitInitializationParameters, doNotName) == 0x18,
+              "UnitInitializationParameters::doNotName offset mismatch");
+static_assert(offsetof(UnitInitializationParameters, startsLevied) == 0x19,
+              "UnitInitializationParameters::startsLevied offset mismatch");
+static_assert(offsetof(UnitInitializationParameters, pad) == 0x1A,
+              "UnitInitializationParameters::pad offset mismatch");
+
+// GameCore::Trade::Route (112 B / 0x70 B binary layout)
+struct TradeRouteRaw {
+    int32_t        id                = -1;  // +0x00 m_iID
+    int32_t        startTurn         = -1;  // +0x04 m_iStartTurn
+    ComponentID    traderUnit        = {};  // +0x08 m_kTraderUnit
+    PlayerCityId   origin            = {};  // +0x10 m_Origin (pad carries kComponentTypeCity)
+    PlayerCityId   destination       = {};  // +0x18 m_Destination (pad carries kComponentTypeCity)
+    int32_t        resourceType      = -1;  // +0x20 m_eResourceType
+    int32_t        resourceQuantity  = 0;   // +0x24 m_iResourceQuantity
+    EastlVecHeader originYields      = {};  // +0x28 m_axOriginYields (eastl::vector<FixedPointT<8>>)
+    EastlVecHeader destinationYields = {};  // +0x48 m_axDestinationYields (eastl::vector<FixedPointT<8>>)
+    uint8_t        finalizing        = 0u;  // +0x68 m_bFinalizing
+    uint8_t        pad[7]            = {};  // +0x69 tail padding
+};
+static_assert(sizeof(TradeRouteRaw) == 0x70, "TradeRouteRaw must be 112 bytes");
+static_assert(alignof(TradeRouteRaw) == 8, "TradeRouteRaw must be 8-byte aligned");
+static_assert(offsetof(TradeRouteRaw, id) == 0x00, "TradeRouteRaw::id offset mismatch");
+static_assert(offsetof(TradeRouteRaw, startTurn) == 0x04, "TradeRouteRaw::startTurn offset mismatch");
+static_assert(offsetof(TradeRouteRaw, traderUnit) == 0x08, "TradeRouteRaw::traderUnit offset mismatch");
+static_assert(offsetof(TradeRouteRaw, origin) == 0x10, "TradeRouteRaw::origin offset mismatch");
+static_assert(offsetof(TradeRouteRaw, destination) == 0x18, "TradeRouteRaw::destination offset mismatch");
+static_assert(offsetof(TradeRouteRaw, resourceType) == 0x20, "TradeRouteRaw::resourceType offset mismatch");
+static_assert(offsetof(TradeRouteRaw, resourceQuantity) == 0x24, "TradeRouteRaw::resourceQuantity offset mismatch");
+static_assert(offsetof(TradeRouteRaw, originYields) == 0x28, "TradeRouteRaw::originYields offset mismatch");
+static_assert(offsetof(TradeRouteRaw, destinationYields) == 0x48, "TradeRouteRaw::destinationYields offset mismatch");
+static_assert(offsetof(TradeRouteRaw, finalizing) == 0x68, "TradeRouteRaw::finalizing offset mismatch");
+static_assert(offsetof(TradeRouteRaw, pad) == 0x69, "TradeRouteRaw::pad offset mismatch");
+
 }  // namespace civ6_xp2_abi

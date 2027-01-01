@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from .msvc_mangle import (
+    MsvcMangleParseError,
     MsvcParam,
     MsvcSignature,
     parse_msvc_mangled,
@@ -112,11 +113,25 @@ def _sig_from_symdb_abi(
                     is_inferred_gpr64=inferred_gpr64,
                 )
             )
+    sret_ambiguous = False
+    if mangled:
+        try:
+            msig = parse_msvc_mangled(mangled)
+        except MsvcMangleParseError:
+            msig = None
+        if msig is not None:
+            if abi_conf != "verified" and msig.sret_ambiguous:
+                sret_ambiguous = True
+            if len(msig.params) == len(explicit_params):
+                for ep, mp in zip(explicit_params, msig.params):
+                    if mp.is_integral_constant_tag:
+                        ep.is_integral_constant_tag = True
+
     return MsvcSignature(
         mangled=f"abi:{demangled}",
         has_this=has_this,
         has_sret=has_sret,
-        sret_ambiguous=False,
+        sret_ambiguous=sret_ambiguous,
         return_is_float=(ret_kind == "float"),
         return_is_void=(ret_kind == "void"),
         return_is_class_or_struct=(ret_kind == "sret"),

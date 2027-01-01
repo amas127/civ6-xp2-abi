@@ -4,3 +4,5 @@
 static_assert(sizeof(civ6_xp2_abi::host::Guid) == 16u);
 static_assert(sizeof(civ6_xp2_abi::host::TempHeap) == 0x80u);
 static_assert(civ6_xp2_abi::host::context_vtbl::kSlotCount == 80u);
+static_assert(civ6_xp2_abi::host::ostream_vtbl::kSlotCount == 7u);
+static_assert(static_cast<uint16_t>(civ6_xp2_abi::host::VariantValueType::ZLibDDSImage) == 24u);

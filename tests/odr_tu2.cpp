@@ -39,6 +39,18 @@ const void* Tu2RvaGameInstanceEditAddr() noexcept {
     return static_cast<const void*>(&civ6_xp2_abi::rva::kGameInstanceEdit);
 }
 
+const void* Tu2RvaVtblMemoryOStreamAddr() noexcept {
+    return static_cast<const void*>(&civ6_xp2_abi::rva::kVtblMemoryOStream);
+}
+
+const void* Tu2RvaVtblResPlayerTargetAddr() noexcept {
+    return static_cast<const void*>(&civ6_xp2_abi::rva::kVtblResPlayerTarget);
+}
+
+const void* Tu2OffResTargetTypePlayerAddr() noexcept {
+    return static_cast<const void*>(&civ6_xp2_abi::offsets::kResTargetTypePlayer);
+}
+
 const void* Tu2Crc32TablesAddr() noexcept {
     return static_cast<const void*>(&civ6_xp2_abi::detail::kCrc32Tables);
 }
@@ -58,6 +70,8 @@ uint32_t Tu2RuntimeHashBytes(const uint8_t* data, std::size_t len) noexcept {
 uint64_t Tu2AbiChecksum() noexcept {
     civ6_xp2_abi::ComponentID cid{};
     civ6_xp2_abi::TypedVariant tv{};
+    civ6_xp2_abi::UnitInitializationParameters uip{};
+    civ6_xp2_abi::TradeRouteRaw tr{};
     civ6_xp2_abi::host::MemoryBuffer mb{};
     civ6_xp2_abi::host::StreamReadRequest req{};
     civ6_xp2_abi::host::TempHeap heap{};
@@ -69,9 +83,14 @@ uint64_t Tu2AbiChecksum() noexcept {
     acc = (acc * 1315423911u) ^ static_cast<uint64_t>(civ6_xp2_abi::offsets::kHashPlayerOpChooseTech);
     acc = (acc * 1315423911u) ^ static_cast<uint64_t>(civ6_xp2_abi::host::kGuidEngineUtility1A.data1);
     acc = (acc * 1315423911u) ^ static_cast<uint64_t>(civ6_xp2_abi::host::context_vtbl::kQueueMessage);
+    acc = (acc * 1315423911u) ^ static_cast<uint64_t>(civ6_xp2_abi::host::ostream_vtbl::kSlotCount);
     acc = (acc * 1315423911u) ^ static_cast<uint64_t>(civ6_xp2_abi::rva::kGameInstanceEdit);
-    acc = (acc * 1315423911u) ^ static_cast<uint64_t>(sizeof(cid) + sizeof(tv) + sizeof(mb) + sizeof(req) + sizeof(heap));
+    acc = (acc * 1315423911u) ^ static_cast<uint64_t>(civ6_xp2_abi::rva::kVtblMemoryOStream);
+    acc = (acc * 1315423911u) ^ static_cast<uint64_t>(civ6_xp2_abi::rva::kVtblResPlayerTarget);
+    acc = (acc * 1315423911u) ^ static_cast<uint64_t>(sizeof(cid) + sizeof(tv) + sizeof(uip) + sizeof(tr) +
+                                                      sizeof(mb) + sizeof(req) + sizeof(heap));
     acc = (acc * 1315423911u) ^ static_cast<uint64_t>(tv.type);
+    acc = (acc * 1315423911u) ^ static_cast<uint64_t>(uip.cityId.componentType);
     acc = (acc * 1315423911u) ^ static_cast<uint64_t>(req.start);
     return acc;
 }

@@ -196,6 +196,7 @@ class CppTypedef:
     name: str
     ret_type: str
     params: List[str]
+    doc_sret: bool = False
 
     @property
     def ret_is_float(self) -> bool:
@@ -546,8 +547,109 @@ def _expand_callsite_paths(paths: Sequence[pathlib.Path]) -> List[pathlib.Path]:
 _DOC_SIG_RET_TYPE_RE = re.compile(
     r"(?:[*&]|\b(?:void|bool|char|short|int|long|unsigned|signed|float|double|"
     r"u?int(?:8|16|32|64|ptr)_t|size_t|ptrdiff_t|const|struct|class|enum|"
-    r"PlotCoord|ComponentID|DefCollection|FixedPoint)\b)"
+    r"PlotCoord|ComponentID|PlayerCityId|DefCollection|FixedPoint|"
+    r"UnitInitializationParameters)\b)"
 )
+
+
+def _strip_leading_doc_tags_and_qualname(comment: str) -> Tuple[str, bool]:
+    """Strip leading `[TAG]` blocks, bare `sret `, and `Qualified::Name<T, U>: ` prefixes."""
+    s = comment.strip()
+    doc_sret = False
+    changed = True
+    while changed and s:
+        changed = False
+        tm = re.match(r"^\[([^\]]+)\]\s*", s)
+        if tm:
+            if tm.group(1).strip().upper() == "SRET":
+                doc_sret = True
+            s = s[tm.end() :].strip()
+            changed = True
+            continue
+        bm = re.match(r"^sret\s+(?=[A-Za-z_])", s, flags=re.I)
+        if bm:
+            doc_sret = True
+            s = s[bm.end() :].strip()
+            changed = True
+            continue
+        angle = 0
+        colon_idx: Optional[int] = None
+        i = 0
+        n = len(s)
+        while i < n:
+            if s.startswith("operator<<", i) or s.startswith("operator>>", i):
+                i += 10
+                continue
+            ch = s[i]
+            if ch == "<":
+                angle += 1
+            elif ch == ">" and angle > 0:
+                angle -= 1
+            elif angle == 0:
+                if ch in ("(", "["):
+                    break
+                if (
+                    ch == ":"
+                    and (i == 0 or s[i - 1] != ":")
+                    and (i + 1 < n and s[i + 1].isspace())
+                ):
+                    colon_idx = i
+                    break
+            i += 1
+        if colon_idx is not None:
+            prefix = s[:colon_idx].strip()
+            if prefix and re.match(r"^[A-Za-z_~]", prefix):
+                s = s[colon_idx + 1 :].strip()
+                changed = True
+    return s, doc_sret
+
+
+def _parse_doc_sig_comment(name: str, comment: str) -> Optional[CppTypedef]:
+    s, doc_sret = _strip_leading_doc_tags_and_qualname(comment)
+    s = re.sub(r"/\*.*?\*/", "", s)
+    s = re.sub(r"\([^)]*(?:==|!=|<=|>=)[^)]*\)\s*(?=\()", "", s)
+
+    angle = 0
+    open_paren = -1
+    for i, ch in enumerate(s):
+        if ch == "<":
+            angle += 1
+        elif ch == ">" and angle > 0:
+            angle -= 1
+        elif ch == "(" and angle == 0:
+            open_paren = i
+            break
+    if open_paren <= 0:
+        return None
+
+    depth = 0
+    close_paren = -1
+    for i in range(open_paren, len(s)):
+        if s[i] == "(":
+            depth += 1
+        elif s[i] == ")":
+            depth -= 1
+            if depth == 0:
+                close_paren = i
+                break
+    if close_paren < 0:
+        return None
+
+    ret_t = " ".join(s[:open_paren].split())
+    params = _split_cpp_params(" ".join(s[open_paren + 1 : close_paren].split()))
+    if (
+        ret_t
+        and not ret_t[0].isdigit()
+        and ret_t.count("<") == ret_t.count(">")
+        and (" " not in ret_t or _DOC_SIG_RET_TYPE_RE.search(ret_t) is not None)
+    ):
+        return CppTypedef(
+            name=f"header:{name}",
+            ret_type=ret_t,
+            params=params,
+            doc_sret=doc_sret,
+        )
+    return None
 
 
 def _parse_rva_doc_sigs_impl(
@@ -581,21 +683,9 @@ def _parse_rva_doc_sigs_impl(
         if not m:
             continue
         name, comment = m.group(1), m.group(2).strip()
-        # Strip optional leading `Qualified::Name: ` prefix, `[TAG]` prefixes (e.g. `[SRET]`),
-        # inline `/* ... */` comments, and return-value notes like `ValidationResult (1 == VALID) (Args...)`.
-        comment_clean = re.sub(r"^[A-Za-z_][A-Za-z0-9_:~]*:\s+", "", comment)
-        comment_clean = re.sub(r"^(?:\[[^\]]+\]\s*)+", "", comment_clean)
-        comment_clean = re.sub(r"/\*.*?\*/", "", comment_clean)
-        comment_clean = re.sub(r"\([^)]*(?:==|!=|<=|>=)[^)]*\)\s*(?=\()", "", comment_clean)
-        cm = re.match(r"^([A-Za-z0-9_:<>\s\*&]+?)\s*\(([^)]*)\)", comment_clean)
-        if not cm:
-            continue
-        ret_t = " ".join(cm.group(1).split())
-        params = _split_cpp_params(" ".join(cm.group(2).split()))
-        if ret_t and not ret_t[0].isdigit() and (
-            " " not in ret_t or _DOC_SIG_RET_TYPE_RE.search(ret_t) is not None
-        ):
-            doc_sigs[name] = CppTypedef(name=f"header:{name}", ret_type=ret_t, params=params)
+        td = _parse_doc_sig_comment(name, comment)
+        if td is not None:
+            doc_sigs[name] = td
 
 
 def parse_rva_doc_sigs(path: pathlib.Path) -> Dict[str, CppTypedef]:
@@ -603,6 +693,49 @@ def parse_rva_doc_sigs(path: pathlib.Path) -> Dict[str, CppTypedef]:
     doc_sigs: Dict[str, CppTypedef] = {}
     _parse_rva_doc_sigs_impl(path, set(), doc_sigs)
     return doc_sigs
+
+
+def _parse_vtbl_doc_claims_impl(
+    path: pathlib.Path,
+    visited: set,
+    claims: Dict[str, str],
+) -> None:
+    resolved = path.resolve()
+    if resolved in visited or not resolved.is_file():
+        return
+    visited.add(resolved)
+
+    abi_include_dir = _REPO_INCLUDE_DIR
+    for raw_line in resolved.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        inc_m = re.match(r'^#\s*include\s+["<]([^">]+)[">]', line)
+        if inc_m:
+            inc_rel = inc_m.group(1)
+            if "rva" in pathlib.Path(inc_rel).name.lower():
+                for base in (resolved.parent, abi_include_dir):
+                    cand = base / inc_rel
+                    if cand.is_file():
+                        _parse_vtbl_doc_claims_impl(cand, visited, claims)
+                        break
+            continue
+
+        m = re.match(
+            r"^(?:inline\s+|static\s+)?constexpr\s+(?:std::)?uintptr_t\s+(kVtbl[A-Za-z0-9_]+)\s*=\s*(?:0x[0-9a-fA-F]+|k[A-Za-z0-9_]+)[uUlL]*\s*;\s*//\s*(.+)$",
+            line,
+        )
+        if not m:
+            continue
+        vname, comm = m.group(1), m.group(2).strip()
+        cm = re.search(r"([A-Za-z_][A-Za-z0-9_:<>,\s\*&]*?)::`?vftable'?", comm)
+        if cm:
+            claims[vname] = " ".join(cm.group(1).split())
+
+
+def parse_vtbl_doc_claims(path: pathlib.Path) -> Dict[str, str]:
+    """Extract documented `<ClassName>` from `// <ClassName>::vftable` comments on `kVtbl*` constants."""
+    claims: Dict[str, str] = {}
+    _parse_vtbl_doc_claims_impl(path, set(), claims)
+    return claims
 
 
 

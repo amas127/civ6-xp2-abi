@@ -20,6 +20,9 @@ const void* Tu2HashChooseTechAddr() noexcept;
 const void* Tu2GuidEngineUtility1AAddr() noexcept;
 const void* Tu2ContextVtblLoadAddr() noexcept;
 const void* Tu2RvaGameInstanceEditAddr() noexcept;
+const void* Tu2RvaVtblMemoryOStreamAddr() noexcept;
+const void* Tu2RvaVtblResPlayerTargetAddr() noexcept;
+const void* Tu2OffResTargetTypePlayerAddr() noexcept;
 const void* Tu2Crc32TablesAddr() noexcept;
 uint32_t Tu2RuntimeHashCstr(const char* str) noexcept;
 uint32_t Tu2RuntimeHashSized(const char* str, std::size_t len) noexcept;
@@ -41,6 +44,8 @@ int Check(bool cond, const char* msg) noexcept {
 uint64_t Tu1AbiChecksum() noexcept {
     civ6_xp2_abi::ComponentID cid{};
     civ6_xp2_abi::TypedVariant tv{};
+    civ6_xp2_abi::UnitInitializationParameters uip{};
+    civ6_xp2_abi::TradeRouteRaw tr{};
     civ6_xp2_abi::host::MemoryBuffer mb{};
     civ6_xp2_abi::host::StreamReadRequest req{};
     civ6_xp2_abi::host::TempHeap heap{};
@@ -52,9 +57,14 @@ uint64_t Tu1AbiChecksum() noexcept {
     acc = (acc * 1315423911u) ^ static_cast<uint64_t>(civ6_xp2_abi::offsets::kHashPlayerOpChooseTech);
     acc = (acc * 1315423911u) ^ static_cast<uint64_t>(civ6_xp2_abi::host::kGuidEngineUtility1A.data1);
     acc = (acc * 1315423911u) ^ static_cast<uint64_t>(civ6_xp2_abi::host::context_vtbl::kQueueMessage);
+    acc = (acc * 1315423911u) ^ static_cast<uint64_t>(civ6_xp2_abi::host::ostream_vtbl::kSlotCount);
     acc = (acc * 1315423911u) ^ static_cast<uint64_t>(civ6_xp2_abi::rva::kGameInstanceEdit);
-    acc = (acc * 1315423911u) ^ static_cast<uint64_t>(sizeof(cid) + sizeof(tv) + sizeof(mb) + sizeof(req) + sizeof(heap));
+    acc = (acc * 1315423911u) ^ static_cast<uint64_t>(civ6_xp2_abi::rva::kVtblMemoryOStream);
+    acc = (acc * 1315423911u) ^ static_cast<uint64_t>(civ6_xp2_abi::rva::kVtblResPlayerTarget);
+    acc = (acc * 1315423911u) ^ static_cast<uint64_t>(sizeof(cid) + sizeof(tv) + sizeof(uip) + sizeof(tr) +
+                                                      sizeof(mb) + sizeof(req) + sizeof(heap));
     acc = (acc * 1315423911u) ^ static_cast<uint64_t>(tv.type);
+    acc = (acc * 1315423911u) ^ static_cast<uint64_t>(uip.cityId.componentType);
     acc = (acc * 1315423911u) ^ static_cast<uint64_t>(req.start);
     return acc;
 }
@@ -80,6 +90,12 @@ int main() {
                       "host::context_vtbl::kLoad ODR address mismatch");
     failures += Check(static_cast<const void*>(&civ6_xp2_abi::rva::kGameInstanceEdit) == Tu2RvaGameInstanceEditAddr(),
                       "rva::kGameInstanceEdit ODR address mismatch");
+    failures += Check(static_cast<const void*>(&civ6_xp2_abi::rva::kVtblMemoryOStream) == Tu2RvaVtblMemoryOStreamAddr(),
+                      "rva::kVtblMemoryOStream ODR address mismatch");
+    failures += Check(static_cast<const void*>(&civ6_xp2_abi::rva::kVtblResPlayerTarget) == Tu2RvaVtblResPlayerTargetAddr(),
+                      "rva::kVtblResPlayerTarget ODR address mismatch");
+    failures += Check(static_cast<const void*>(&civ6_xp2_abi::offsets::kResTargetTypePlayer) == Tu2OffResTargetTypePlayerAddr(),
+                      "offsets::kResTargetTypePlayer ODR address mismatch");
     failures += Check(static_cast<const void*>(&civ6_xp2_abi::detail::kCrc32Tables) == Tu2Crc32TablesAddr(),
                       "detail::kCrc32Tables ODR address mismatch");
 

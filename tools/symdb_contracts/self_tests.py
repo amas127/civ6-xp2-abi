@@ -23,7 +23,12 @@ from .symdb_model import SymDb, SymEntry, _sig_from_symdb_abi, load_symdb
 from .vtable_til import (
     _check_unit_offsets_against_til,
     _match_til_enum_key,
+    _vtable_slot_compatible,
+    check_dwarf_types,
+    check_game_rules_doc,
+    check_header_hash_comments,
     check_vtable_contracts,
+    check_vtbl_rva_owners,
 )
 
 # ---------------------------------------------------------------------------
@@ -550,7 +555,7 @@ def run_self_tests() -> int:
                     "name": "Example::City::Queue::vftable",
                     "source": "rtti",
                     "confidence": "verified",
-                    "slots": [{"index": 0, "rva": 0x10200}],
+                    "slots": [],
                 },
             ],
             "globals": [],
@@ -787,14 +792,13 @@ def run_self_tests() -> int:
         rich_symdb_path.write_text(json.dumps(rich_v1), encoding="utf-8")
         rich_symdb = load_symdb(rich_symdb_path)
 
-        # Case 23: Valid --check-rva-doc-sigs (ctor T*(T*), untyped skip, unparsed skip, inferred SRET warning)
+        # Case 23: Valid --check-rva-doc-sigs (ctor T*(T*), untyped skip, unparsed=0, inferred SRET warning)
         good_doc_rvas = tmp / "Rvas_doc_good.h"
         good_doc_rvas.write_text(
             "inline constexpr std::uintptr_t kGetValue = 0x20000; // int32_t (const Map*, int32_t idx)\n"
             "inline constexpr std::uintptr_t kVariantMapCtor = 0x20100; // Data::TypedVariantMap* (Data::TypedVariantMap*) [constructor]\n"
             "inline constexpr std::uintptr_t kMapGetAdjacentLoc = 0x20200; // PlotCoord* (Map*, PlotCoord* out, const PlotCoord* in, int32_t dir)\n"
-            "inline constexpr std::uintptr_t kUntyped = 0x20300; // int32_t (void*)\n"
-            "inline constexpr std::uintptr_t kUnparsed = 0x20000; // Example::Map::GetValue\n",
+            "inline constexpr std::uintptr_t kUntyped = 0x20300; // int32_t (void*)\n",
             encoding="utf-8",
         )
         errs_ds, warns_ds, _notes_ds, stats_ds = check_rva_doc_sigs(rich_symdb, good_doc_rvas)
@@ -803,11 +807,25 @@ def run_self_tests() -> int:
             or stats_ds["checked"] != 3
             or stats_ds["matched"] != 3
             or stats_ds["skipped_untyped"] != 1
-            or stats_ds["unparsed"] != 1
+            or stats_ds["unparsed"] != 0
             or stats_ds["sret_warnings"] != 1
             or len(warns_ds) != 1
         ):
             print(f"SELF-TEST FAIL: valid doc-sigs check got errs={errs_ds}, warns={warns_ds}, stats={stats_ds}", file=sys.stderr)
+            return 1
+
+        # Case 23b: Unparsed doc-sig comment must fail when allow_unparsed=False (default)
+        unparsed_doc_rvas = tmp / "Rvas_doc_unparsed.h"
+        unparsed_doc_rvas.write_text(
+            "inline constexpr std::uintptr_t kUnparsed = 0x20000; // Example::Map::GetValue\n",
+            encoding="utf-8",
+        )
+        errs_unp, _, _, stats_unp = check_rva_doc_sigs(rich_symdb, unparsed_doc_rvas)
+        if not errs_unp or stats_unp["unparsed"] != 1 or stats_unp["violations"] != 1:
+            print(f"SELF-TEST FAIL: unparsed doc-sig should fail, got errs={errs_unp}, stats={stats_unp}", file=sys.stderr)
+            return 1
+        if run_checks(symdb_path=rich_symdb_path, rvas_header=unparsed_doc_rvas, check_doc_sigs=True, quiet=True) != 1:
+            print("SELF-TEST FAIL: run_checks with unparsed doc-sig returned 0, expected 1", file=sys.stderr)
             return 1
 
         # Case 24: Invalid doc-sig arity mismatch caught by --check-rva-doc-sigs
@@ -1540,9 +1558,618 @@ def run_self_tests() -> int:
             print(f"SELF-TEST FAIL: misaligned unit offset expected 1 violation, got {unit_errs} ({unit_stats})", file=sys.stderr)
             return 1
 
+        # Case 49: Scrambled .i64 ??_7 vtable vs derived slot overrides & single-child inheritance
+        scr_v1 = {
+            "schema": "civ6-symdb/1.0",
+            "binary": {"size_of_image": 0x400000},
+            "functions": [
+                {"rva": 0x70000, "size": 16, "name": "GameCore::Congress::ResolutionPolicyTarget::`scalar deleting destructor'"},
+                {"rva": 0x70010, "size": 16, "name": "GameCore::Congress::ResolutionPlayerTarget::OverrideA"},
+                {"rva": 0x70020, "size": 16, "name": "GameCore::Congress::ResolutionPlayerTarget::OverrideB"},
+                {"rva": 0x70030, "size": 16, "name": "GameCore::Congress::ResolutionPlayerTarget::OverrideC"},
+                {"rva": 0x70040, "size": 16, "name": "GameCore::Congress::ResolutionTarget::SharedBaseA"},
+                {"rva": 0x70050, "size": 16, "name": "GameCore::Congress::ResolutionTarget::SharedBaseB"},
+                {"rva": 0x70100, "size": 16, "name": "GameCore::Congress::ResolutionReligionTarget::`scalar deleting destructor'"},
+                {"rva": 0x70110, "size": 16, "name": "GameCore::Congress::ResolutionReligionTarget::OverrideA"},
+                {"rva": 0x70200, "size": 16, "name": "Example::Foo<int>::`scalar deleting destructor'"},
+                {"rva": 0x70210, "size": 16, "name": "Example::FooBase<int>::MethodA"},
+                {"rva": 0x70220, "size": 16, "name": "Example::FooBase<int>::MethodB"},
+            ],
+            "vtables": [
+                {
+                    "rva": 0x190000,
+                    "name": "GameCore::Congress::ResolutionPolicyTarget::`vftable'",
+                    "slots": [
+                        {"index": 0, "rva": 0x70000},
+                        {"index": 1, "rva": 0x70010},
+                        {"index": 2, "rva": 0x70020},
+                        {"index": 3, "rva": 0x70030},
+                        {"index": 4, "rva": 0x70040},
+                        {"index": 5, "rva": 0x70050},
+                    ],
+                },
+                {
+                    "rva": 0x190178,
+                    "name": "GameCore::Congress::ResolutionReligionTarget::`vftable'",
+                    "slots": [
+                        {"index": 0, "rva": 0x70100},
+                        {"index": 1, "rva": 0x70110},
+                        {"index": 2, "rva": 0x70040},
+                        {"index": 3, "rva": 0x70050},
+                    ],
+                },
+                {
+                    "rva": 0x191000,
+                    "name": "Example::Foo<int>::`vftable'",
+                    "slots": [
+                        {"index": 0, "rva": 0x70200},
+                        {"index": 1, "rva": 0x70210},
+                        {"index": 2, "rva": 0x70220},
+                    ],
+                },
+            ],
+            "globals": [],
+        }
+        scr_path = tmp / "scr_v1.symdb.json"
+        scr_path.write_text(json.dumps(scr_v1), encoding="utf-8")
+        scr_symdb = load_symdb(scr_path)
+
+        scr_good_rvas = tmp / "Rvas_scr_good.h"
+        scr_good_rvas.write_text(
+            "inline constexpr std::uintptr_t kVtblResPlayerTarget = 0x190000; // ResolutionPlayerTarget::vftable\n",
+            encoding="utf-8",
+        )
+        scr_errs, scr_notes = check_vtbl_rva_owners(
+            scr_symdb, scr_good_rvas, parse_rvas_header(scr_good_rvas)[1]
+        )
+        if scr_errs or not any("scrambled" in n for n in scr_notes):
+            print(f"SELF-TEST FAIL: Case 49 scrambled good failed: errs={scr_errs}, notes={scr_notes}", file=sys.stderr)
+            return 1
+
+        scr_bad_name = tmp / "Rvas_scr_bad_name.h"
+        scr_bad_name.write_text(
+            "inline constexpr std::uintptr_t kVtblResPolicyTarget = 0x190000; // ResolutionPolicyTarget::vftable\n",
+            encoding="utf-8",
+        )
+        if run_checks(symdb_path=scr_path, rvas_header=scr_bad_name, quiet=True) != 1:
+            print("SELF-TEST FAIL: Case 49 wrong kVtblResPolicyTarget passed unexpectedly", file=sys.stderr)
+            return 1
+
+        scr_bad_claim = tmp / "Rvas_scr_bad_claim.h"
+        scr_bad_claim.write_text(
+            "inline constexpr std::uintptr_t kVtblResTargetBase = 0x190000; // ResolutionPolicyTarget::vftable\n",
+            encoding="utf-8",
+        )
+        if run_checks(symdb_path=scr_path, rvas_header=scr_bad_claim, quiet=True) != 1:
+            print("SELF-TEST FAIL: Case 49 wrong doc-comment claim passed unexpectedly", file=sys.stderr)
+            return 1
+
+        scr_child_ok = tmp / "Rvas_scr_child.h"
+        scr_child_ok.write_text(
+            "inline constexpr std::uintptr_t kVtblFoo = 0x191000; // Example::Foo<int>::vftable\n",
+            encoding="utf-8",
+        )
+        child_errs, child_notes = check_vtbl_rva_owners(
+            scr_symdb, scr_child_ok, parse_rvas_header(scr_child_ok)[1]
+        )
+        if child_errs or any("scrambled" in n for n in child_notes):
+            print(f"SELF-TEST FAIL: Case 49 single-child inheritance got errs={child_errs}, notes={child_notes}", file=sys.stderr)
+            return 1
+
+        # Case 50: NAM-overrun vtable split (standalone & with --win-features) and interior non-vtable rejection
+        ovr_v1 = {
+            "schema": "civ6-symdb/1.0",
+            "binary": {"size_of_image": 0x400000},
+            "functions": [
+                {"rva": 0x80000, "size": 16, "name": "GameCore::Congress::ResolutionGovernorTarget::`scalar deleting destructor'"},
+                {"rva": 0x80010, "size": 16, "name": "GameCore::Congress::ResolutionGovernorTarget::A"},
+                {"rva": 0x80020, "size": 16, "name": "GameCore::Congress::ResolutionGovernorTarget::B"},
+                {"rva": 0x80030, "size": 16, "name": "GameCore::Congress::ResolutionGovernorTarget::C"},
+                {"rva": 0x80100, "size": 16, "name": "GameCore::Congress::ResolutionYieldTarget::`scalar deleting destructor'"},
+                {"rva": 0x80110, "size": 16, "name": "GameCore::Congress::ResolutionYieldTarget::A"},
+                {"rva": 0x80120, "size": 16, "name": "GameCore::Congress::ResolutionYieldTarget::B"},
+                {"rva": 0x80130, "size": 16, "name": "GameCore::Congress::ResolutionYieldTarget::C"},
+            ],
+            "vtables": [
+                {
+                    "rva": 0x1A0000,
+                    "name": "GameCore::Congress::ResolutionGovernorTarget::`vftable'",
+                    "confidence": "auto",
+                    "slots": [
+                        {"index": 0, "rva": 0x80000},
+                        {"index": 1, "rva": 0x80010},
+                        {"index": 2, "rva": 0x80020},
+                        {"index": 3, "rva": 0x80030},
+                        {"index": 4, "rva": 0x80100},
+                        {"index": 5, "rva": 0x80110},
+                        {"index": 6, "rva": 0x80120},
+                        {"index": 7, "rva": 0x80130},
+                    ],
+                }
+            ],
+            "globals": [],
+        }
+        ovr_path = tmp / "ovr_v1.symdb.json"
+        ovr_path.write_text(json.dumps(ovr_v1), encoding="utf-8")
+        wf_path = tmp / "ovr_wf.json"
+        wf_path.write_text(
+            json.dumps({
+                "vtables": [
+                    {"rva": "0x1A0000", "slots": ["0x80000", "0x80010", "0x80020", "0x80030"]},
+                    {"rva": "0x1A0020", "slots": ["0x80100", "0x80110", "0x80120", "0x80130"]},
+                ]
+            }),
+            encoding="utf-8",
+        )
+        ovr_rvas = tmp / "Rvas_ovr.h"
+        ovr_rvas.write_text(
+            "inline constexpr std::uintptr_t kVtblResGovernorTarget = 0x1A0000; // ResolutionGovernorTarget::vftable\n"
+            "inline constexpr std::uintptr_t kVtblResYieldTarget = 0x1A0020; // ResolutionYieldTarget::vftable\n",
+            encoding="utf-8",
+        )
+        if run_checks(symdb_path=ovr_path, rvas_header=ovr_rvas, quiet=True) != 0:
+            print("SELF-TEST FAIL: Case 50 standalone NAM-overrun split failed", file=sys.stderr)
+            return 1
+        if run_checks(symdb_path=ovr_path, rvas_header=ovr_rvas, win_features_path=wf_path, quiet=True) != 0:
+            print("SELF-TEST FAIL: Case 50 --win-features NAM-overrun split failed", file=sys.stderr)
+            return 1
+        ovr_bad_rvas = tmp / "Rvas_ovr_bad.h"
+        ovr_bad_rvas.write_text(
+            "inline constexpr std::uintptr_t kVtblResGovernorTarget = 0x1A0008;\n",
+            encoding="utf-8",
+        )
+        if run_checks(symdb_path=ovr_path, rvas_header=ovr_bad_rvas, quiet=True) != 1:
+            print("SELF-TEST FAIL: Case 50 interior misaligned RVA passed standalone", file=sys.stderr)
+            return 1
+        if run_checks(symdb_path=ovr_path, rvas_header=ovr_bad_rvas, win_features_path=wf_path, quiet=True) != 1:
+            print("SELF-TEST FAIL: Case 50 interior misaligned RVA passed with --win-features", file=sys.stderr)
+            return 1
+
+        # Case 51: World Congress 16-vtable anti-diagonal & ResolutionTargetType cross-check
+        def _make_res_vt_slots(idx: int, owner_fn_base: int) -> list:
+            slots = [{"index": 0, "rva": owner_fn_base}]
+            for k in range(1, 6):
+                slots.append({"index": k, "rva": owner_fn_base + k * 0x10})
+            for k in range(6, 22):
+                slots.append({"index": k, "rva": 0x99000 if k == (21 - idx) else 0x98000})
+            slots.append({"index": 22, "rva": 0x98100})
+            slots.append({"index": 23, "rva": 0x98200})
+            for k in range(24, 40):
+                slots.append({"index": k, "rva": 0x99100 if k == (39 - idx) else 0x98300})
+            for k in range(40, 47):
+                slots.append({"index": k, "rva": owner_fn_base + k * 0x10})
+            return slots
+
+        wc_funcs = [
+            {"rva": 0x98000, "size": 16, "name": "GameCore::Congress::ResolutionTarget::SubmitTarget"},
+            {"rva": 0x98100, "size": 16, "name": "GameCore::Congress::ResolutionTarget::Noop"},
+            {"rva": 0x98200, "size": 16, "name": "GameCore::Congress::ResolutionTarget::SetPlayerChoiceToDefault"},
+            {"rva": 0x98300, "size": 16, "name": "GameCore::Congress::ResolutionTarget::GetPossibleResolutionTargetsFor"},
+            {"rva": 0x99000, "size": 16, "name": "GameCore::Congress::ResolutionTarget::SubmitTargetActive"},
+            {"rva": 0x99100, "size": 16, "name": "GameCore::Congress::ResolutionTarget::GetPossActive"},
+        ]
+        for idx, cls_name, fn_base in ((0, "ResolutionPlayerTarget", 0xA0000), (1, "ResolutionReligionTarget", 0xA1000)):
+            wc_funcs.append({"rva": fn_base, "size": 16, "name": f"GameCore::Congress::{cls_name}::`scalar deleting destructor'"})
+            for k in list(range(1, 6)) + list(range(40, 47)):
+                wc_funcs.append({"rva": fn_base + k * 0x10, "size": 16, "name": f"GameCore::Congress::{cls_name}::M{k}"})
+        wc_v1 = {
+            "schema": "civ6-symdb/1.0",
+            "binary": {"size_of_image": 0x400000},
+            "functions": wc_funcs,
+            "vtables": [
+                {"rva": 0x1B0000, "name": "GameCore::Congress::ResolutionPlayerTarget::`vftable'", "slots": _make_res_vt_slots(0, 0xA0000)},
+                {"rva": 0x1B0178, "name": "GameCore::Congress::ResolutionReligionTarget::`vftable'", "slots": _make_res_vt_slots(1, 0xA1000)},
+            ],
+            "globals": [],
+        }
+        wc_path = tmp / "wc_v1.symdb.json"
+        wc_path.write_text(json.dumps(wc_v1), encoding="utf-8")
+        wc_symdb = load_symdb(wc_path)
+        wc_off_ok = tmp / "Offsets_wc_ok.h"
+        wc_off_ok.write_text(
+            "inline constexpr int32_t kResTargetTypePlayer = 0;\n"
+            "enum class ResolutionTargetType : int32_t { Player = 0, Religion = 1 };\n"
+            "inline constexpr std::size_t kResTargetVtblSetDefaultSlot = 23;\n",
+            encoding="utf-8",
+        )
+        wc_rva_map = {
+            "kVtblResTargetBase": 0x1B0000,
+            "kVtblResPlayerTarget": 0x1B0000,
+            "kVtblResReligionTarget": 0x1B0178,
+        }
+        wc_errs_ok, _, _ = check_vtable_contracts(wc_symdb, offsets_header=wc_off_ok, vtbl_rvas_by_name=wc_rva_map)
+        if wc_errs_ok:
+            print(f"SELF-TEST FAIL: Case 51 valid anti-diagonal/enum check failed: {wc_errs_ok}", file=sys.stderr)
+            return 1
+        wc_off_bad = tmp / "Offsets_wc_bad.h"
+        wc_off_bad.write_text(
+            "inline constexpr int32_t kResTargetTypePlayer = 1;\n",
+            encoding="utf-8",
+        )
+        wc_errs_bad, _, _ = check_vtable_contracts(wc_symdb, offsets_header=wc_off_bad, vtbl_rvas_by_name=wc_rva_map)
+        if not wc_errs_bad:
+            print("SELF-TEST FAIL: Case 51 swapped kResTargetTypePlayer=1 passed unexpectedly", file=sys.stderr)
+            return 1
+
+        # Case 52: Template doc-sig prefixes, multi-arg template return types & [SRET] honesty
+        tmpl_v1 = {
+            "schema": "civ6-symdb/1.0",
+            "binary": {"size_of_image": 0x400000},
+            "functions": [
+                {
+                    "rva": 0xB0000,
+                    "size": 16,
+                    "name": "SubmitResolutionDecision<GovernorTypes>",
+                    "confidence": "verified",
+                    "abi": {
+                        "this": True,
+                        "sret": False,
+                        "confidence": "verified",
+                        "ret": {"kind": "int", "type": "bool"},
+                        "params": [
+                            {"role": "this", "kind": "ptr", "type": "ptr<unknown>"},
+                            {"role": "arg", "kind": "int", "type": "i32"},
+                            {"role": "arg", "kind": "int", "type": "i32"},
+                            {"role": "arg", "kind": "ptr", "type": "ptr<i32>"},
+                            {"role": "arg", "kind": "int", "type": "i32"},
+                        ],
+                    },
+                },
+                {
+                    "rva": 0xB0010,
+                    "size": 16,
+                    "name": "FAutoVariable<Data::VariantMap,Game::Instance>::edit",
+                    "confidence": "verified",
+                    "abi": {
+                        "this": True,
+                        "sret": False,
+                        "confidence": "verified",
+                        "ret": {"kind": "ptr", "type": "ptr<unknown>"},
+                        "params": [{"role": "this", "kind": "ptr", "type": "ptr<unknown>"}],
+                    },
+                },
+                {
+                    "rva": 0xB0020,
+                    "size": 16,
+                    "name": "Example::VecSret",
+                    "confidence": "verified",
+                    "abi": {
+                        "this": True,
+                        "sret": True,
+                        "confidence": "verified",
+                        "ret": {"kind": "sret", "type": "vec"},
+                        "params": [
+                            {"role": "this", "kind": "ptr", "type": "ptr<unknown>"},
+                            {"role": "sret", "kind": "ptr", "type": "ptr<unknown>"},
+                            {"role": "arg", "kind": "int", "type": "i32"},
+                        ],
+                    },
+                },
+                {
+                    "rva": 0xB0030,
+                    "size": 16,
+                    "name": "Example::NotSret",
+                    "confidence": "verified",
+                    "abi": {
+                        "this": True,
+                        "sret": False,
+                        "confidence": "verified",
+                        "ret": {"kind": "ptr", "type": "ptr<i32>"},
+                        "params": [{"role": "this", "kind": "ptr", "type": "ptr<unknown>"}],
+                    },
+                },
+            ],
+            "vtables": [],
+            "globals": [],
+        }
+        tmpl_path = tmp / "tmpl_v1.symdb.json"
+        tmpl_path.write_text(json.dumps(tmpl_v1), encoding="utf-8")
+        tmpl_good_rvas = tmp / "Rvas_tmpl_good.h"
+        tmpl_good_rvas.write_text(
+            "inline constexpr std::uintptr_t kSubGov = 0xB0000; // SubmitResolutionDecision<GovernorTypes>: bool (void*, int32_t, int32_t, const int32_t*, int32_t)\n"
+            "inline constexpr std::uintptr_t kAutoEdit = 0xB0010; // FAutoVariable<Data::VariantMap, Game::Instance>::edit: void* (void*)\n"
+            "inline constexpr std::uintptr_t kVecSret = 0xB0020; // [SRET] std::vector<std::pair<int32_t, void*>>* (void*, void* out, int32_t)\n",
+            encoding="utf-8",
+        )
+        if run_checks(symdb_path=tmpl_path, rvas_header=tmpl_good_rvas, check_doc_sigs=True, quiet=True) != 0:
+            print("SELF-TEST FAIL: Case 52 valid template/SRET doc-sigs failed", file=sys.stderr)
+            return 1
+        tmpl_bad_sret = tmp / "Rvas_tmpl_bad_sret.h"
+        tmpl_bad_sret.write_text(
+            "inline constexpr std::uintptr_t kNotSret = 0xB0030; // [SRET] int32_t* (const void*)\n",
+            encoding="utf-8",
+        )
+        if run_checks(symdb_path=tmpl_path, rvas_header=tmpl_bad_sret, check_doc_sigs=True, quiet=True) != 1:
+            print("SELF-TEST FAIL: Case 52 dishonest [SRET] annotation passed unexpectedly", file=sys.stderr)
+            return 1
+
+        # Case 53: _sig_from_symdb_abi propagates is_integral_constant_tag & inferred lambda sret_ambiguous
+        sym_tag = SymEntry(
+            rva=0xC0000,
+            kind="function",
+            demangled="Example::Detail::AssignDo",
+            mangled="??$AssignDo@H@@YAXAEAH0U?$integral_constant@_N$00@std@@@Z",
+            abi={
+                "this": False,
+                "sret": False,
+                "confidence": "inferred",
+                "ret": {"kind": "void", "type": "void"},
+                "params": [
+                    {"role": "arg", "kind": "ptr", "type": "ref<int>"},
+                    {"role": "arg", "kind": "ptr", "type": "ref<int>"},
+                    {"role": "arg", "kind": "udt", "type": "tag"},
+                ],
+            },
+        )
+        sig_tag = _sig_from_symdb_abi(sym_tag.abi, sym_tag.demangled, mangled=sym_tag.mangled)
+        td_no_tag = CppTypedef(name="FnNoTag", ret_type="void", params=["void*", "const void*"])
+        if not sig_tag.params[2].is_integral_constant_tag:
+            print("SELF-TEST FAIL: Case 53 is_integral_constant_tag was not propagated", file=sys.stderr)
+            return 1
+        if _compare_typedef_to_sig("t.h", "AssignDo", 0xC0000, td_no_tag, 2, [False, False], sym_tag, sig_tag) is not None:
+            print("SELF-TEST FAIL: Case 53 omitted integral_constant tag arg was rejected", file=sys.stderr)
+            return 1
+
+        sym_lam = SymEntry(
+            rva=0xC0010,
+            kind="function",
+            demangled="Example::<lambda_1>::operator()",
+            mangled="??R_lambda_1_@Example@@QEBA@H@Z",
+            abi={
+                "this": True,
+                "sret": False,
+                "confidence": "inferred",
+                "ret": {"kind": "int", "type": "i32"},
+                "params": [
+                    {"role": "this", "kind": "ptr", "type": "ptr<unknown>"},
+                    {"role": "arg", "kind": "int", "type": "i32"},
+                ],
+            },
+        )
+        sig_lam = _sig_from_symdb_abi(sym_lam.abi, sym_lam.demangled, mangled=sym_lam.mangled)
+        td_lam_sret = CppTypedef(name="FnLam", ret_type="void*", params=["void*", "void*", "int32_t"])
+        if not sig_lam.sret_ambiguous:
+            print("SELF-TEST FAIL: Case 53 inferred lambda sret_ambiguous was not propagated", file=sys.stderr)
+            return 1
+        if _compare_typedef_to_sig("t.h", "Lam", 0xC0010, td_lam_sret, 3, [False, False, False], sym_lam, sig_lam) is not None:
+            print("SELF-TEST FAIL: Case 53 inferred lambda SRET form was rejected", file=sys.stderr)
+            return 1
+
+        # Case 54: _vtable_slot_compatible ordered CamelCase token subsequence
+        ok_sub, rsn_sub = _vtable_slot_compatible(
+            "SetDefault", ["GameCore::Congress::ResolutionGovernmentTarget::SetPlayerChoiceToDefault"], "ResolutionGovernmentTarget"
+        )
+        bad_sub, _ = _vtable_slot_compatible(
+            "GetDefault", ["GameCore::Congress::ResolutionGovernmentTarget::SetPlayerChoiceToDefault"], "ResolutionGovernmentTarget"
+        )
+        bad_sib, _ = _vtable_slot_compatible(
+            "RequestAction",
+            ["GameCore::Exports::Context::RequestActionWithParameters"],
+            "GameCore::Exports::Context",
+            sibling_stems=["RequestAction", "RequestActionWithParams"],
+        )
+        if not ok_sub or rsn_sub != "token_subseq" or bad_sub or bad_sib:
+            print(f"SELF-TEST FAIL: Case 54 token_subseq got ok={ok_sub}/{rsn_sub}, bad_sub={bad_sub}, bad_sib={bad_sib}", file=sys.stderr)
+            return 1
+
+        # Case 55: --dwarf-types enum & pure-POD prefix struct checks
+        dw_json = {
+            "enums": {
+                "Data::VariantValueType": {"values": {"dvt_None": 0, "dvt_Bool": 1, "dvt_Int32": 2}},
+                "GameCore::DiplomaticVisibilityTypes": {
+                    "values": {"NO_VISIBILITY": -1, "VISIBILITY_NONE": 0, "VISIBILITY_LIMITED": 1}
+                },
+                "GameCore::Rules::EspionageResultTypes": {
+                    "values": {"NO_ESPIONAGE_RESULT": -1, "NUM_ESPIONAGE_RESULTS": 6}
+                },
+            },
+            "structs": {
+                "GameCore::Unit::InitializationParameters": {
+                    "linux_size": 32,
+                    "fields": [
+                        {"name": "m_eTemplate", "linux_offset": 0},
+                        {"name": "m_eUnitTypeHash", "linux_offset": 4},
+                        {"name": "m_uiID", "linux_offset": 8},
+                    ],
+                }
+            },
+        }
+        dw_off_ok = tmp / "DwOff_ok.h"
+        dw_off_ok.write_text(
+            "enum class VariantValueType : uint16_t { None = 0, Bool = 1, Int32 = 2 };\n"
+            "enum class DiplomaticVisibilityType : int32_t { None = 0, Limited = 1 };\n"
+            "enum class EspionageResultType : int32_t { None = -1, Count = 6 };\n"
+            "static_assert(sizeof(UnitInitializationParameters) == 28);\n"
+            "static_assert(offsetof(UnitInitializationParameters, unitType) == 0x04);\n",
+            encoding="utf-8",
+        )
+        dw_errs_ok, _, dw_stats_ok = check_dwarf_types(dw_json, offsets_header=dw_off_ok)
+        if dw_errs_ok or dw_stats_ok["enums_checked"] != 3 or dw_stats_ok["offsets_checked"] != 1:
+            print(f"SELF-TEST FAIL: Case 55 valid dwarf check got errs={dw_errs_ok}, stats={dw_stats_ok}", file=sys.stderr)
+            return 1
+        dw_off_bad = tmp / "DwOff_bad.h"
+        dw_off_bad.write_text(
+            "static_assert(offsetof(UnitInitializationParameters, unitType) == 0x08);\n",
+            encoding="utf-8",
+        )
+        dw_errs_bad, _, _ = check_dwarf_types(dw_json, offsets_header=dw_off_bad)
+        if not dw_errs_bad:
+            print("SELF-TEST FAIL: Case 55 wrong offsetof(UnitInitializationParameters) passed unexpectedly", file=sys.stderr)
+            return 1
+
+        # Case 56: check_header_hash_comments
+        hash_ok = tmp / "Hash_ok.h"
+        h_val = _civ_make_hash("ACTION_ENDTURN")
+        hash_ok.write_text(
+            f'inline constexpr uint32_t kHashEndTurn = 0x{h_val:08X}u; // MakeHash("ACTION_ENDTURN")\n'
+            f"inline constexpr uint32_t kHashHexOk = 0x{h_val:08X}u; // 0x{h_val:08X}u\n",
+            encoding="utf-8",
+        )
+        if check_header_hash_comments(offsets_header=hash_ok):
+            print("SELF-TEST FAIL: Case 56 valid kHash* comments failed", file=sys.stderr)
+            return 1
+        hash_bad = tmp / "Hash_bad.h"
+        hash_bad.write_text(
+            'inline constexpr uint32_t kHashDrift = 0x12345678u; // MakeHash("ACTION_ENDTURN")\n'
+            "inline constexpr uint32_t kHashHexDrift = 0x12345678u; // 0x87654321u\n",
+            encoding="utf-8",
+        )
+        if len(check_header_hash_comments(offsets_header=hash_bad)) != 2:
+            print("SELF-TEST FAIL: Case 56 drifted kHash* comments not caught", file=sys.stderr)
+            return 1
+
+        # Case 57: --game-rules-doc
+        doc_symdb_json = {
+            "schema": "civ6-symdb/1.0",
+            "binary": {"size_of_image": 0x400000},
+            "functions": [
+                {"rva": 0x0372F0, "size": 16, "name": "GameCore::Messages::Process"},
+                {"rva": 0x041000, "size": 16, "name": "GameCore::Unit::Operations::CanStart"},
+            ],
+            "vtables": [],
+            "globals": [],
+        }
+        doc_symdb_path = tmp / "doc_v1.symdb.json"
+        doc_symdb_path.write_text(json.dumps(doc_symdb_json), encoding="utf-8")
+        doc_symdb = load_symdb(doc_symdb_path)
+        doc_rvas = tmp / "DocRvas.h"
+        doc_rvas.write_text(
+            "inline constexpr std::uintptr_t kMessagesProcess = 0x0372F0;\n"
+            "inline constexpr std::uintptr_t kUnitOpCanStart = 0x041000;\n",
+            encoding="utf-8",
+        )
+        doc_offs = tmp / "DocOffs.h"
+        doc_offs.write_text("inline constexpr std::size_t kOffGameCurrentTurn = 0x0C0;\n", encoding="utf-8")
+        doc_ok = tmp / "GAME_RULES_ok.md"
+        doc_ok.write_text(
+            "| 1 | `UnitOp::CanStart` | `0x041000` |\n"
+            "Calls `kMessagesProcess` (`0x0372F0`) and `kOffGameCurrentTurn` (`0x0C0`).\n"
+            "Also `GameCore::Messages::Process` (`0x0372F0`).\n",
+            encoding="utf-8",
+        )
+        g_errs_ok, _, g_stats_ok = check_game_rules_doc(
+            doc_ok, rvas_header=doc_rvas, offsets_header=doc_offs, symdb=doc_symdb
+        )
+        if g_errs_ok or g_stats_ok["detours_checked"] != 1 or g_stats_ok["refs_checked"] != 3:
+            print(f"SELF-TEST FAIL: Case 57 valid GAME_RULES.md failed: errs={g_errs_ok}, stats={g_stats_ok}", file=sys.stderr)
+            return 1
+        doc_bad = tmp / "GAME_RULES_bad.md"
+        doc_bad.write_text(
+            "| 1 | `Wrong::Method` | `0x041000` |\n"
+            "Calls `kOffGameCurrentTurn` (`0x0C4`).\n",
+            encoding="utf-8",
+        )
+        g_errs_bad, _, _ = check_game_rules_doc(
+            doc_bad, rvas_header=doc_rvas, offsets_header=doc_offs, symdb=doc_symdb
+        )
+        if len(g_errs_bad) != 2:
+            print(f"SELF-TEST FAIL: Case 57 bad GAME_RULES.md expected 2 errors, got {g_errs_bad}", file=sys.stderr)
+            return 1
+
+        # Case 58: Unlabeled vftable_<HEX> tolerance in sparse symdbs
+        sparse_unlab_json = {
+            "schema": "civ6-symdb/1.0",
+            "binary": {"size_of_image": 0xC00000},
+            "functions": [
+                {"rva": 0x10000, "size": 16, "name": "sub_10000"},
+                {"rva": 0x10010, "size": 16, "name": "Some::Stray::Helper"},
+            ],
+            "vtables": [
+                {
+                    "rva": 0xAC0000,
+                    "name": "vftable_AC0000",
+                    "slots": [
+                        {"index": 0, "rva": 0x10000},
+                        {"index": 1, "rva": 0x10010},
+                    ],
+                }
+            ],
+            "globals": [],
+        }
+        su_path = tmp / "sparse_unlab.symdb.json"
+        su_path.write_text(json.dumps(sparse_unlab_json), encoding="utf-8")
+        su_symdb = load_symdb(su_path)
+        su_rvas = tmp / "Rvas_su.h"
+        su_rvas.write_text(
+            "inline constexpr std::uintptr_t kVtblMemoryOStream = 0xAC0000; // Serialization::MemoryOStream::vftable\n",
+            encoding="utf-8",
+        )
+        su_errs, su_notes = check_vtbl_rva_owners(su_symdb, su_rvas, parse_rvas_header(su_rvas)[1])
+        if su_errs or not any("tolerated unlabeled" in n for n in su_notes):
+            print(f"SELF-TEST FAIL: Case 58 unlabeled vtable tolerance failed: errs={su_errs}, notes={su_notes}", file=sys.stderr)
+            return 1
+
+        # Case 59: Unlabeled auto vtable overrun tolerance (header < symdb allowed; header > symdb & named/non-auto rejected)
+        ovr_auto_json = {
+            "schema": "civ6-symdb/1.0",
+            "binary": {"size_of_image": 0xC00000},
+            "functions": [{"rva": 0x10000 + i * 0x10, "size": 16, "name": f"sub_{0x10000 + i * 0x10:X}"} for i in range(11)],
+            "vtables": [
+                {
+                    "rva": 0xAC0000,
+                    "name": "vftable_AC0000",
+                    "confidence": "auto",
+                    "slots": [{"index": i, "rva": 0x10000 + i * 0x10} for i in range(11)],
+                },
+                {
+                    "rva": 0xAC0100,
+                    "name": "Serialization::MemoryIStream::`vftable'",
+                    "confidence": "inferred",
+                    "slots": [{"index": i, "rva": 0x10000 + i * 0x10} for i in range(11)],
+                },
+            ],
+            "globals": [],
+        }
+        oa_path = tmp / "ovr_auto.symdb.json"
+        oa_path.write_text(json.dumps(ovr_auto_json), encoding="utf-8")
+        oa_symdb = load_symdb(oa_path)
+
+        oa_host_ok = tmp / "HostAbi_oa_ok.h"
+        oa_host_ok.write_text(
+            "namespace ostream_vtbl {\n"
+            "inline constexpr std::size_t kSlotCount = 7;\n"
+            "inline constexpr std::size_t kScalarDeletingDtor = 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        oa_errs_ok, oa_notes_ok, _ = check_vtable_contracts(
+            oa_symdb, host_abi_header=oa_host_ok, vtbl_rvas_by_name={"kVtblMemoryOStream": 0xAC0000}
+        )
+        if oa_errs_ok or not any("overrun" in n for n in oa_notes_ok):
+            print(f"SELF-TEST FAIL: Case 59 auto unlabeled overrun (7 <= 11) failed: errs={oa_errs_ok}, notes={oa_notes_ok}", file=sys.stderr)
+            return 1
+
+        oa_host_underrun = tmp / "HostAbi_oa_underrun.h"
+        oa_host_underrun.write_text(
+            "namespace ostream_vtbl {\n"
+            "inline constexpr std::size_t kSlotCount = 12;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        oa_errs_under, _, _ = check_vtable_contracts(
+            oa_symdb, host_abi_header=oa_host_underrun, vtbl_rvas_by_name={"kVtblMemoryOStream": 0xAC0000}
+        )
+        if not oa_errs_under:
+            print("SELF-TEST FAIL: Case 59 auto underrun (12 > 11) passed unexpectedly", file=sys.stderr)
+            return 1
+
+        oa_host_named = tmp / "HostAbi_oa_named.h"
+        oa_host_named.write_text(
+            "namespace istream_vtbl {\n"
+            "inline constexpr std::size_t kSlotCount = 7;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        oa_errs_named, _, _ = check_vtable_contracts(
+            oa_symdb, host_abi_header=oa_host_named, vtbl_rvas_by_name={"kVtblMemoryIStream": 0xAC0100}
+        )
+        if not oa_errs_named:
+            print("SELF-TEST FAIL: Case 59 named inferred vtable mismatch (7 != 11) passed unexpectedly", file=sys.stderr)
+            return 1
+
     print(
         "check_symdb_contracts.py self-tests PASSED "
-        "(48/48 cases: legacy v4 + native civ6-symdb/1.0 ABI/doc-sigs/vtables/globals + TIL types + negative & edge contract checks)"
+        "(59/59 cases: legacy v4 + native civ6-symdb/1.0 ABI/doc-sigs/vtables/globals + TIL/DWARF types + hash/doc + negative & edge contract checks)"
     )
     return 0
 

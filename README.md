@@ -44,7 +44,7 @@ cmake --build build
 ctest --test-dir build --output-on-failure -V
 ```
 
-## Canonical Symbol Database (`civ6-symdb/1.0`)
+## Canonical Symbol Database
 
 `civ6-xp2-abi` defines two JSON Schema contracts under `schema/` for self-contained, single-binary symbol databases and multi-source overlays:
 

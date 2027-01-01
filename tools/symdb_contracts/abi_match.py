@@ -31,6 +31,7 @@ from .symdb_model import (
     _sig_from_symdb_abi,
     probe_label_matches_demangled,
 )
+from .vtable_til import check_vtbl_rva_owners
 
 # ---------------------------------------------------------------------------
 # Contract checks
@@ -233,6 +234,12 @@ def _compare_typedef_to_sig(
             f"typedef {td.name} returns non-pointer {td.ret_type!r}, but MSVC returns UDT via hidden SRET "
             f"[{sym_entry.mangled}]"
         )
+    if td.doc_sret and not sig.has_sret and not sig.sret_ambiguous:
+        return (
+            f"[ModuleDetours] {filename}: kP_{pid} (0x{rva:x}, {sym_entry.demangled}) "
+            f"typedef {td.name} has [SRET] annotation, but MSVC x64 ABI has sret=0 "
+            f"[{sym_entry.mangled}]"
+        )
 
     # Check void return convention: calling a void MSVC function as non-void reads garbage RAX.
     # For MSVC x64 constructors (`??0...`), RAX returns `this`, so allow `T* (T*, ...)` when enabled.
@@ -312,6 +319,8 @@ def check_rvas_header(
     parsed_rvas: Optional[
         Tuple[List[Tuple[str, int]], List[Tuple[str, int]], List[Tuple[str, int]]]
     ] = None,
+    win_features_vtables: Optional[Dict[int, List[int]]] = None,
+    notes_out: Optional[List[str]] = None,
 ) -> Tuple[List[str], int, int, int]:
     errors: List[str] = []
     if parsed_rvas is not None:
@@ -338,18 +347,15 @@ def check_rvas_header(
                     f"[RvasHeader] {name} = 0x{rva:x} is not a function start in symdb"
                 )
 
-    for name, rva in vtbl_rvas:
-        if not symdb.vtables_at(rva):
-            entries = symdb.by_rva.get(rva, [])
-            if entries:
-                kinds = ", ".join(sorted({e.kind for e in entries}))
-                errors.append(
-                    f"[RvasHeader] {name} = 0x{rva:x} is not a vtable in symdb (found kind={kinds})"
-                )
-            else:
-                errors.append(
-                    f"[RvasHeader] {name} = 0x{rva:x} is not found in symdb"
-                )
+    vtbl_errs, vtbl_notes = check_vtbl_rva_owners(
+        symdb,
+        rvas_path,
+        vtbl_rvas,
+        win_features_vtables=win_features_vtables,
+    )
+    errors.extend(vtbl_errs)
+    if notes_out is not None:
+        notes_out.extend(vtbl_notes)
 
     for name, rva in data_rvas:
         if rva < 0x1000 or (symdb.base_size_of_image is not None and rva >= symdb.base_size_of_image):
@@ -563,6 +569,7 @@ def check_rva_doc_sigs(
     rvas_path: pathlib.Path,
     func_rvas: Optional[Sequence[Tuple[str, int]]] = None,
     doc_sigs: Optional[Dict[str, CppTypedef]] = None,
+    allow_unparsed: bool = False,
 ) -> Tuple[List[str], List[str], List[str], Dict[str, int]]:
     """Validate every parseable doc-comment signature in --rvas-header against symdb abi/mangled."""
     errors: List[str] = []
@@ -585,6 +592,12 @@ def check_rva_doc_sigs(
     for name, rva in func_rvas:
         if name not in doc_sigs:
             stats["unparsed"] += 1
+            if not allow_unparsed:
+                stats["violations"] += 1
+                errors.append(
+                    f"[RvaDocSigs] {rvas_path.name}: {name} (0x{rva:x}) is missing a parseable "
+                    f"'Ret (Args...)' doc-comment signature"
+                )
             continue
         td = doc_sigs[name]
         funcs = symdb.functions_at(rva)

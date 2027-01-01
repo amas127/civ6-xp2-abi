@@ -94,6 +94,11 @@ inline constexpr std::size_t kOffGlobalParamWcInitEra       = 0x7B0; // int32_t 
 inline constexpr std::size_t kOffGlobalParamWcMinSpec       = 0x7BC; // int32_t WORLD_CONGRESS_MIN_TIME_BETWEEN_SPECIAL_SESSIONS (default 15)
 inline constexpr std::size_t kOffVictoryWinningType         = 0x008; // int32_t m_eWinningVictoryType inside Game::VictoryManager
 inline constexpr std::size_t kOffGlobalParamEmergFavor      = 0x348; // int32_t FAVOR_COST_FOR_EMERGENCY (default 30)
+inline constexpr std::size_t kOffGlobalParamRequestFavor    = 0x34C; // int32_t FAVOR_COST_FOR_REQUEST (default 20)
+inline constexpr std::size_t kOffGlobalParamNextEraCountdown = 0x524; // int32_t NEXT_ERA_TURN_COUNTDOWN (default 10)
+inline constexpr std::size_t kOffGlobalParamCityMaxBuyPlot  = 0x124; // int32_t CITY_MAX_BUY_PLOT_RANGE (default 3)
+inline constexpr std::size_t kOffGlobalParamParadropLongRng = 0x548; // int32_t PARADROP_LONG_RANGE (default 15)
+inline constexpr std::size_t kOffGlobalParamPantheonMinFaith = 0x5CC; // int32_t RELIGION_PANTHEON_MIN_FAITH (default 25)
 
 // --- Map, Plot, CityAttributes & Visibility ---
 inline constexpr std::size_t kOffMapWidth                   = map::kWidth; // int32_t
@@ -105,6 +110,14 @@ inline constexpr std::size_t kOffMapOwnedPlotCount          = 0x118; // int32_t 
 inline constexpr std::size_t kOffMapPlotsData               = map::kPlotsData; // Plot::Instance* (stride 0x50)
 inline constexpr std::size_t kOffMapUnits                   = 0x1D8; // embedded Map::UnitContainer
 inline constexpr std::size_t kOffMapValuesPtr               = 0x280; // Map::InstanceValues* (+0x00 VisMgr, +0x60 Areas, +0xC8 Landmasses, +0x368 Continents, +0x3B0 Cities)
+inline constexpr std::size_t kOffMapValuesVisMgr            = 0x000; // embedded Player::Visibility::Manager inside Map::InstanceValues
+inline constexpr std::size_t kOffMapValuesAreas             = 0x060; // embedded Map::Areas inside Map::InstanceValues
+inline constexpr std::size_t kOffMapValuesAreaBuilder       = 0x0B0; // embedded Map::AreaBuilder inside Map::InstanceValues
+inline constexpr std::size_t kOffMapValuesLandmasses        = 0x0C8; // embedded Map::Landmasses inside Map::InstanceValues
+inline constexpr std::size_t kOffMapValuesLandmassBuilder   = 0x118; // embedded Map::LandmassBuilder inside Map::InstanceValues
+inline constexpr std::size_t kOffMapValuesContinents        = 0x368; // embedded Map::Continents inside Map::InstanceValues
+inline constexpr std::size_t kOffMapValuesCityPlots         = 0x388; // embedded Map::CityPlots inside Map::InstanceValues
+inline constexpr std::size_t kOffMapValuesCities            = 0x3B0; // embedded Map::Cities inside Map::InstanceValues
 inline constexpr std::size_t kPlotStride                    = plot::kStride;
 inline constexpr std::size_t kOffPlotAreaPtr                = 0x008; // Map::Area::Instance*
 inline constexpr std::size_t kOffPlotLandmassPtr            = 0x010; // Map::Landmass::Instance*
@@ -228,7 +241,19 @@ inline constexpr std::size_t kOffTreasuryAmenBankrupt       = 0x120; // int32_t 
 inline constexpr std::size_t kTradeRouteStride              = 0x070; // sizeof(GameCore::Trade::Route) = 112 B (0x38F17A)
 inline constexpr std::size_t kOffTradeRouteId               = 0x000; // int32_t m_iID inside GameCore::Trade::Route (0x393DD0)
 inline constexpr std::size_t kOffTradeRouteStartTurn        = 0x004; // int32_t m_iStartTurn inside GameCore::Trade::Route (0x393DD0)
+inline constexpr std::size_t kOffTradeRouteTraderUnit       = 0x008; // ComponentID m_kTraderUnit inside GameCore::Trade::Route (0x393DD0)
 inline constexpr std::size_t kOffTradeRouteTraderUnitId     = 0x00C; // int32_t m_kTraderUnitID.id inside GameCore::Trade::Route
+inline constexpr std::size_t kOffTradeRouteOrigin           = 0x010; // PlayerCityId m_Origin inside GameCore::Trade::Route (0x393DD0)
+inline constexpr std::size_t kOffTradeRouteDestination      = 0x018; // PlayerCityId m_Destination inside GameCore::Trade::Route (0x393DD0)
+inline constexpr std::size_t kOffTradeRouteResourceType     = 0x020; // int32_t m_eResourceType inside GameCore::Trade::Route (0x393E80)
+inline constexpr std::size_t kOffTradeRouteResourceQty      = 0x024; // int32_t m_iResourceQuantity inside GameCore::Trade::Route (0x393E80)
+inline constexpr std::size_t kOffTradeRouteOriginYields     = 0x028; // EastlVecHeader m_axOriginYields inside GameCore::Trade::Route
+inline constexpr std::size_t kOffTradeRouteDestYields       = 0x048; // EastlVecHeader m_axDestinationYields inside GameCore::Trade::Route
+inline constexpr std::size_t kOffTradeRouteFinalizing       = 0x068; // uint8_t m_bFinalizing inside GameCore::Trade::Route
+inline constexpr std::size_t kOffPlayerMgrAliveMajorBegin   = congress::kPmAliveBegin; // int32_t* alive major player IDs begin inside Player::Manager
+inline constexpr std::size_t kOffPlayerMgrAliveMajorEnd     = congress::kPmAliveEnd;   // int32_t* alive major player IDs end inside Player::Manager
+inline constexpr std::size_t kOffPlayerMgrLocalPlayer       = 0x2DA8; // int32_t m_eLocalPlayer inside Player::Manager (0x3069E3 / 0x63D207)
+inline constexpr std::size_t kOffPlayerMgrLocalObserver     = 0x2DAC; // int32_t m_eLocalObserver inside Player::Manager (0x3069D0 / 0x63D1F7)
 inline constexpr std::size_t kOffPlayerTechsQueueData       = 0x0E0; // const int32_t* m_pData contiguous tech queue inside Player::Techs
 inline constexpr std::size_t kOffPlayerTechsQueueSize       = 0x0F0; // uint32_t m_iSize tech queue count inside Player::Techs
 inline constexpr std::size_t kOffPlayerCultureQueueData     = 0x408; // const int32_t* m_pData contiguous civic queue inside Player::Culture
@@ -357,7 +382,11 @@ inline constexpr std::size_t kOffResTargetFinalTarget       = 0x008; // int32_t 
 inline constexpr std::size_t kOffResTargetChosenArr         = congress::kTargetChosenArr; // uint32_t m_aChosenTarget[64] inside Resolution*Target
 inline constexpr std::size_t kResTargetVtblStride           = 0x178; // 47 qwords between consecutive Resolution*Target vtables
 inline constexpr std::size_t kResTargetClassCount           = 16; // 16 concrete Resolution*Target subclasses
-inline constexpr int32_t     kResTargetTypePlayer           = 10; // (kVtblResPlayerTarget - kVtblResTargetBase) / 0x178
+inline constexpr int32_t     kResTargetTypePlayer           = 0;  // static_cast<int32_t>(ResolutionTargetType::Player); 0x9F6A00 + 0 * 0x178
+inline constexpr std::size_t kResTargetVtblGetResolutionTypeSlot = 0; // vt[0] (+0x000) const char* GetResolutionTypeString() const
+inline constexpr std::size_t kResTargetVtblGetTargetTypeSlot = 1; // vt[1]  (+0x008) [SRET] String GetTargetTypeString() const
+inline constexpr std::size_t kResTargetVtblFindResolutionOptionsSlot = 3; // vt[3] (+0x018) void FindResolutionOptions(const Congress::Manager&, int32_t)
+inline constexpr std::size_t kResTargetVtblSetDefaultSlot   = 23; // vt[23] (+0x0B8) void SetPlayerChoiceToDefault(int32_t playerId)
 inline constexpr std::size_t kResTargetVtblGetChosenSlot    = congress::kVtblGetChosenSlot; // vt[43] (+0x158) GetChosenTargetIndices
 inline constexpr std::size_t kResTargetVtblGetFinalSlot     = 44; // vt[44] (+0x160) GetFinalTarget
 inline constexpr std::size_t kEmergencyInstanceSize         = 0x0B0; // sizeof(Emergency::Instance) = 176 B
@@ -367,6 +396,7 @@ inline constexpr std::size_t kOffEmergStartTurn             = 0x008; // int32_t 
 inline constexpr std::size_t kOffEmergEndTurn               = 0x00C; // int32_t m_iEndTurn (-1 if pending)
 inline constexpr std::size_t kOffEmergIsComplete            = 0x010; // uint8_t bComplete
 inline constexpr std::size_t kOffEmergIsExpired             = 0x011; // uint8_t bExpired (post-completion lockout expired)
+inline constexpr std::size_t kOffEmergForceTargetWin        = 0x012; // uint8_t bForceTargetWin inside Emergency::Instance (0x196374)
 inline constexpr std::size_t kOffEmergMembersVec            = 0x030; // CivVector<int32_t> m_aMemberPlayerIDs (data@+0x30, cap@+0x38, count@+0x40)
 inline constexpr std::size_t kOffEmergGoalTargetsVec        = 0x048; // CivVector<uint32_t> m_Data (city plot indices when m_DataType == 0 [CITY_ID], or player IDs when 1 [PLAYER_TYPES]; data@+0x48, count@+0x58)
 inline constexpr std::size_t kOffEmergGoalCompVec           = 0x060; // CivVector<uint8_t> m_Success (data@+0x60, count@+0x70)
@@ -395,6 +425,8 @@ inline constexpr std::size_t kOffCityBuildQueueAuto         = 0x10C0; // FAutoVa
 inline constexpr std::size_t kOffCityBuildQueue             = city::kBuildQueue; // embedded City::BuildQueue (kOffCityBuildQueueAuto + 0x10)
 inline constexpr std::size_t kOffCityCulturalIdentity       = 0x1630; // City::CulturalIdentity (embedded)
 inline constexpr std::size_t kOffCityCultLoyaltyFixed       = 0x0A8; // int32_t m_kLoyalty (FixedPoint / 256)
+inline constexpr std::size_t kOffCityCultPotentialXferAuto  = 0x170; // FAutoVariable<int32_t> m_ePotentialTransferPlayer inside City::CulturalIdentity (0x1153AE)
+inline constexpr std::size_t kOffCityCultPotentialXferPlayer = 0x180; // int32_t m_ePotentialTransferPlayer value inside City::CulturalIdentity (city + 0x17B0; 0x3446D8)
 inline constexpr std::size_t kOffCityOrigOwner              = 0x220; // int32_t m_eOwnerBeforeOccupation (for true original founder use kOffCityOrigFounder +0x0F0)
 inline constexpr std::size_t kOffCityJustConquered          = 0x2E0; // int32_t m_eJustConqueredFrom (-1 if none)
 inline constexpr std::size_t kOffCityPropertiesMap          = 0x1A0; // embedded Data::TypedVariantMap (FAutoVar at +0x190)
@@ -556,17 +588,25 @@ inline constexpr std::size_t kOffRouteXp2DefBuildCharges    = 0x01C; // int32_t 
 
 // --- Verified Engine Enums ---
 enum class DealProposalAction : int32_t {
-    Accepted = 1,
-    Rejected = 2,
-    Adjusted = 3,
-    Proposed = 4,
-    Demanded = 5,
-    Equalize = 6,
-    Closed   = 8,
+    None              = 0,
+    Accepted          = 1,
+    Rejected          = 2,
+    Adjusted          = 3,
+    Proposed          = 4,
+    Demanded          = 5,
+    Equalize          = 6,
+    Inspect           = 7,
+    Closed            = 8,
+    Pending           = 9,
+    EqualizeFailed    = 10,
+    Gifted            = 11,
+    RejectedPermanent = 12,
 };
 
 enum class DealValidationResult : int32_t {
-    Valid = 1,
+    Invalid           = 0,
+    Valid             = 1,
+    MissingDependency = 2,
 };
 
 enum class DealDirection : int32_t {
@@ -591,13 +631,22 @@ enum class BuildQueueInsertMode : int32_t {
     UseRequest = 0,
     Exclusive  = 1,
     Prepend    = 2,
-    Default    = 3,  // Append
+    Append     = 3,
+    Default    = 3,  // legacy alias for Append
+    InsertAt   = 4,
+    PopFront   = 5,
+    PopBack    = 6,
     RemoveAt   = 7,
+    Clear      = 8,
+    Swap       = 9,
+    MoveTo     = 10,
     ReplaceAt  = 11,
 };
 
 enum class PlayerOpReqMode : int32_t {
-    Append = 2,
+    Exclusive = 0,
+    Prepend   = 1,
+    Append    = 2,
 };
 
 enum class AiCtrlPriority : int32_t {
@@ -613,23 +662,66 @@ enum class CityDestroyDirective : int32_t {
     Refuse                = 4,
 };
 
+enum class CityTransferType : uint32_t {
+    ByCombat           = MakeHash("BY_COMBAT"),            // 0xBA0D34DEu
+    ByCulturalIdentity = MakeHash("BY_CULTURAL_IDENTITY"), // 0xD3FB88ACu
+    ByGift             = MakeHash("BY_GIFT"),              // 0x9368EE51u
+    ByLiberation       = MakeHash("BY_LIBERATION"),        // 0x1586D03Cu
+    BySettler          = MakeHash("BY_SETTLER"),           // 0x61723064u
+    None               = 0xFFFFFFFFu,
+};
+
+enum class DiplomaticVisibilityType : int32_t {
+    None      = 0,
+    Limited   = 1,
+    Full      = 2,
+    Secret    = 3,
+    TopSecret = 4,
+};
+
+enum class ResolutionTargetType : int32_t {
+    Player             = 0,   // 0x9F6A00 ("PlayerType")
+    Religion           = 1,   // 0x9F6B78 ("ReligionType")
+    Resource           = 2,   // 0x9F6CF0 ("ResourceType")
+    UnitPromotion      = 3,   // 0x9F6E68 (ResolutionUnitPromotionTarget, "UnitPromotionClass")
+    UnitPromotionClass = 3,   // alias matching slot[0] "UnitPromotionClass"
+    District           = 4,   // 0x9F6FE0 ("DistrictType")
+    Policy             = 5,   // 0x9F7158 ("PolicyType")
+    Government         = 6,   // 0x9F72D0 ("GovernmentType")
+    Project            = 7,   // 0x9F7448 ("ProjectType")
+    GreatWorkObject    = 8,   // 0x9F75C0 ("GreatWorkObjectType")
+    GreatPersonClass   = 9,   // 0x9F7738 ("GreatPersonClassType")
+    MinorCivBonus      = 10,  // 0x9F78B0 ("MinorCivBonusType")
+    Governor           = 11,  // 0x9F7A28 ("GovernorType")
+    Yield              = 12,  // 0x9F7BA0 ("YieldType")
+    Building           = 13,  // 0x9F7D18 ("BuildingType")
+    Feature            = 14,  // 0x9F7E90 ("FeatureType")
+    UnitOperation      = 15,  // 0x9F8008 ("OperationType", ResolutionUnitOperationTarget)
+};
+
 enum class EspionageResultType : int32_t {
+    None              = -1,
     Killed            = 0,
     Captured          = 1,
     FailEscape        = 2,
+    FailUndetected    = 3,
     SuccessDetected   = 4,
     SuccessUndetected = 5,
 };
 
 enum class ArtifactType : int32_t {
+    None          = 0,
     GoodyHut      = 1,
     BarbarianCamp = 2,
+    BattleFought  = 3,
+    ShipSunk      = 4,
     HeroicRelic   = 5,
 };
 
 enum class ResourceAmountSource : int32_t {
     Owned    = 0,
     Imported = 1,
+    Exported = 2,
 };
 
 enum class QuestState : int32_t {
@@ -656,41 +748,63 @@ enum class MilitaryFormationType : int32_t {
 };
 
 enum class RequirementResult : int32_t {
-    Met    = 0,
-    NotMet = 1,
+    Met       = 0,
+    NotMet    = 1,
+    AlwaysMet = 2,
+    NeverMet  = 3,
+    MetOnce   = 4,
 };
 
 // --- Precomputed Identifier Hashes (MakeHash) ---
-inline constexpr uint32_t    kHashPlayerOpMoveGreatWork     = 0x291D387Eu; // MakeHash("MOVE_GREAT_WORK")
-inline constexpr uint32_t    kHashParamPlayerOne            = 0x0483191Cu; // PARAM_PLAYER_ONE (required by MakeRequest)
-inline constexpr uint32_t    kHashParamCitySrc              = 0x262CB79Eu; // PARAM_CITY_SRC
-inline constexpr uint32_t    kHashParamCityDest             = 0xE5F2CF9Bu; // PARAM_CITY_DEST
-inline constexpr uint32_t    kHashParamBuildingSrc          = 0x84DBAD68u; // PARAM_BUILDING_SRC (required for swap)
-inline constexpr uint32_t    kHashParamBuildingDest         = 0xB18E6FA8u; // PARAM_BUILDING_DEST
-inline constexpr uint32_t    kHashParamGreatWorkIndex       = 0xDC6E26B0u; // PARAM_GREAT_WORK_INDEX (global index in Game::Culture::m_GreatWorks[])
-inline constexpr uint32_t    kHashParamSlot                 = 0x2BADDF94u; // PARAM_SLOT (0-based dest building slot)
-inline constexpr uint32_t    kHashParamWmdType              = 0xA7C79E07u; // PARAM_WMD_TYPE (City::Commands::WMDStrike)
-inline constexpr uint32_t    kHashParamWmd0Type             = 0xDC096EFAu; // PARAM_WMD0_TYPE (Unit::Operations::WMDStrike)
-inline constexpr uint32_t    kHashGwObjArtifact             = 0xC90F3F41u; // MakeHash("GREATWORKOBJECT_ARTIFACT")
-inline constexpr uint32_t    kHashGwObjHero                 = 0x579BEF89u; // MakeHash("GREATWORKOBJECT_HERO")
-inline constexpr uint32_t    kHashParamInsertMode           = 0xAC2FDC09u; // MakeHash("PARAM_INSERT_MODE")
-inline constexpr uint32_t    kHashValExclusive              = 0x97FEA5C6u; // MakeHash("VALUE_EXCLUSIVE")
-inline constexpr uint32_t    kHashValPrepend                = 0x39D9FBB1u; // MakeHash("VALUE_PREPEND")
-inline constexpr uint32_t    kHashValAppend                 = 0x1609071Au; // MakeHash("VALUE_APPEND")
-inline constexpr uint32_t    kHashValInsertAt               = 0xD3A03C77u; // MakeHash("VALUE_INSERT_AT")
-inline constexpr uint32_t    kHashValPopFront               = 0xA7792282u; // MakeHash("VALUE_POP_FRONT")
-inline constexpr uint32_t    kHashValPopBack                = 0x53D9D24Du; // MakeHash("VALUE_POP_BACK")
-inline constexpr uint32_t    kHashValRemoveAt               = 0x2B00AE42u; // MakeHash("VALUE_REMOVE_AT")
-inline constexpr uint32_t    kHashValReplaceAt              = 0xAD93938Eu; // MakeHash("VALUE_REPLACE_AT")
-inline constexpr uint32_t    kHashValSwap                   = 0xB9DD137Cu; // MakeHash("VALUE_SWAP")
-inline constexpr uint32_t    kHashValMoveTo                 = 0xF65158F0u; // MakeHash("VALUE_MOVE_TO")
-inline constexpr uint32_t    kHashValClear                  = 0x6F471C0Cu; // MakeHash("VALUE_CLEAR")
+inline constexpr uint32_t    kHashPlayerOpMoveGreatWork     = MakeHash("MOVE_GREAT_WORK");          // 0x291D387Eu
+inline constexpr uint32_t    kHashParamPlayerOne            = MakeHash("PARAM_PLAYER_ONE");         // 0x0483191Cu
+inline constexpr uint32_t    kHashParamCitySrc              = MakeHash("PARAM_CITY_SRC");           // 0x262CB79Eu
+inline constexpr uint32_t    kHashParamCityDest             = MakeHash("PARAM_CITY_DEST");          // 0xE5F2CF9Bu
+inline constexpr uint32_t    kHashParamBuildingSrc          = MakeHash("PARAM_BUILDING_SRC");       // 0x84DBAD68u
+inline constexpr uint32_t    kHashParamBuildingDest         = MakeHash("PARAM_BUILDING_DEST");      // 0xB18E6FA8u
+inline constexpr uint32_t    kHashParamGreatWorkIndex       = MakeHash("PARAM_GREAT_WORK_INDEX");   // 0xDC6E26B0u
+inline constexpr uint32_t    kHashParamSlot                 = MakeHash("PARAM_SLOT");               // 0x2BADDF94u
+inline constexpr uint32_t    kHashParamWmdType              = MakeHash("PARAM_WMD_TYPE");           // 0xA7C79E07u
+inline constexpr uint32_t    kHashParamWmd0Type             = MakeHash("PARAM_WMD0_TYPE");          // 0xDC096EFAu
+inline constexpr uint32_t    kHashParamPlotPurchase         = MakeHash("PARAM_PLOT_PURCHASE");      // 0xD17440AEu
+inline constexpr uint32_t    kHashParamFlags                = MakeHash("PARAM_FLAGS");              // 0xC65A8EA6u
+inline constexpr uint32_t    kHashParamModifiers            = MakeHash("PARAM_MODIFIERS");          // 0x97B20A17u
+inline constexpr uint32_t    kHashParamMilitaryFormation    = MakeHash("PARAM_MILITARY_FORMATION_TYPE"); // 0x7EC3EADFu
+inline constexpr uint32_t    kHashParamDirective            = MakeHash("PARAM_DIRECTIVE");          // 0x7D835547u
+inline constexpr uint32_t    kHashParamPromotionType        = MakeHash("PARAM_PROMOTION_TYPE");     // 0xC8B78A39u
+inline constexpr uint32_t    kHashGwObjArtifact             = MakeHash("GREATWORKOBJECT_ARTIFACT"); // 0xC90F3F41u
+inline constexpr uint32_t    kHashGwObjHero                 = MakeHash("GREATWORKOBJECT_HERO");     // 0x579BEF89u
+inline constexpr uint32_t    kHashGwObjSculpture            = MakeHash("GREATWORKOBJECT_SCULPTURE"); // 0x05AFB7A8u
+inline constexpr uint32_t    kHashGwObjPortrait             = MakeHash("GREATWORKOBJECT_PORTRAIT"); // 0x14AA6B96u
+inline constexpr uint32_t    kHashGwObjLandscape            = MakeHash("GREATWORKOBJECT_LANDSCAPE"); // 0x1E0E0BF4u
+inline constexpr uint32_t    kHashGwObjReligious            = MakeHash("GREATWORKOBJECT_RELIGIOUS"); // 0xACA72322u
+inline constexpr uint32_t    kHashGwObjWriting              = MakeHash("GREATWORKOBJECT_WRITING");  // 0xB6BB2D49u
+inline constexpr uint32_t    kHashGwObjMusic                = MakeHash("GREATWORKOBJECT_MUSIC");    // 0xB487A51Fu
+inline constexpr uint32_t    kHashGwObjRelic                = MakeHash("GREATWORKOBJECT_RELIC");    // 0x1154169Eu
+inline constexpr uint32_t    kHashResClassBonus             = MakeHash("RESOURCECLASS_BONUS");      // 0xA3FCD07Bu
+inline constexpr uint32_t    kHashResClassLuxury            = MakeHash("RESOURCECLASS_LUXURY");     // 0xA9F06A65u
+inline constexpr uint32_t    kHashResClassStrategic         = MakeHash("RESOURCECLASS_STRATEGIC");  // 0xC163880Au
+inline constexpr uint32_t    kHashResClassArtifact          = MakeHash("RESOURCECLASS_ARTIFACT");   // 0x438194D8u
+inline constexpr uint32_t    kHashParamInsertMode           = MakeHash("PARAM_INSERT_MODE");        // 0xAC2FDC09u
+inline constexpr uint32_t    kHashValExclusive              = MakeHash("VALUE_EXCLUSIVE");          // 0x97FEA5C6u
+inline constexpr uint32_t    kHashValPrepend                = MakeHash("VALUE_PREPEND");            // 0x39D9FBB1u
+inline constexpr uint32_t    kHashValAppend                 = MakeHash("VALUE_APPEND");             // 0x1609071Au
+inline constexpr uint32_t    kHashValInsertAt               = MakeHash("VALUE_INSERT_AT");          // 0xD3A03C77u
+inline constexpr uint32_t    kHashValPopFront               = MakeHash("VALUE_POP_FRONT");          // 0xA7792282u
+inline constexpr uint32_t    kHashValPopBack                = MakeHash("VALUE_POP_BACK");           // 0x53D9D24Du
+inline constexpr uint32_t    kHashValRemoveAt               = MakeHash("VALUE_REMOVE_AT");          // 0x2B00AE42u
+inline constexpr uint32_t    kHashValReplaceAt              = MakeHash("VALUE_REPLACE_AT");         // 0xAD93938Eu
+inline constexpr uint32_t    kHashValSwap                   = MakeHash("VALUE_SWAP");               // 0xB9DD137Cu
+inline constexpr uint32_t    kHashValMoveTo                 = MakeHash("VALUE_MOVE_TO");            // 0xF65158F0u
+inline constexpr uint32_t    kHashValClear                  = MakeHash("VALUE_CLEAR");              // 0x6F471C0Cu
 
 // Deal Item & Agreement Hashes (string-verified via MakeHash)
 inline constexpr uint32_t    kHashDealItemGold              = MakeHash("DEAL_ITEM_GOLD");               // 0x05EB0DF7u
 inline constexpr uint32_t    kHashDealItemResources         = MakeHash("DEAL_ITEM_RESOURCES");          // 0xC03F9783u
 inline constexpr uint32_t    kHashDealItemCities            = MakeHash("DEAL_ITEM_CITIES");             // 0xD384EEB7u
+inline constexpr uint32_t    kHashDealItemUnits             = MakeHash("DEAL_ITEM_UNITS");              // 0x3F2BFFC1u
 inline constexpr uint32_t    kHashDealItemAgreements        = MakeHash("DEAL_ITEM_AGREEMENTS");         // 0x8BBF84CCu
+inline constexpr uint32_t    kHashDealItemTech              = MakeHash("DEAL_ITEM_TECHNOLOGY");         // 0x58FF9801u
 inline constexpr uint32_t    kHashDealItemCaptive           = MakeHash("DEAL_ITEM_CAPTIVE");            // 0x9CADB110u
 inline constexpr uint32_t    kHashDealItemGreatWork         = MakeHash("DEAL_ITEM_GREATWORK");          // 0x7B595C2Du
 inline constexpr uint32_t    kHashDealItemFavor             = MakeHash("DEAL_ITEM_FAVOR");              // 0x89431D84u
@@ -699,61 +813,220 @@ inline constexpr uint32_t    kHashDealAgreeAlliance         = MakeHash("DIPLOACT
 inline constexpr uint32_t    kHashDealAgreePeace            = MakeHash("DIPLOACTION_MAKE_PEACE");       // 0x209AFA81u
 inline constexpr uint32_t    kHashDealAgreeJointWar         = MakeHash("DIPLOACTION_JOINT_WAR");        // 0x236DDA8Au
 inline constexpr uint32_t    kHashDealAgreeThirdWar         = MakeHash("DIPLOACTION_THIRD_PARTY_WAR");  // 0xB4F62DA2u
+inline constexpr uint32_t    kHashDealAgreeResearch         = MakeHash("DIPLOACTION_RESEARCH_AGREEMENT"); // 0x607FB415u
 inline constexpr uint32_t    kHashParamWarType              = MakeHash("WarType");                      // 0xC9F3BFE3u
+inline constexpr uint32_t    kHashAllianceResearch          = MakeHash("ALLIANCE_RESEARCH");            // 0xD22C5D65u
+inline constexpr uint32_t    kHashAllianceCultural          = MakeHash("ALLIANCE_CULTURAL");            // 0x40C39831u
+inline constexpr uint32_t    kHashAllianceEconomic          = MakeHash("ALLIANCE_ECONOMIC");            // 0x5EDE01E0u
+inline constexpr uint32_t    kHashAllianceMilitary          = MakeHash("ALLIANCE_MILITARY");            // 0xC7A9F0BFu
+inline constexpr uint32_t    kHashAllianceReligious         = MakeHash("ALLIANCE_RELIGIOUS");           // 0xD71225DEu
 
 // Operation Results, Commands & Defense Types
 inline constexpr uint32_t    kHashResKeyPlots               = MakeHash("RESULT_PLOTS");                 // 0x7341AB55u
 inline constexpr uint32_t    kHashCmdManageCitizen          = MakeHash("MANAGE");                       // 0x2B759233u
-inline constexpr uint32_t    kHashDefenseGarrison           = 0x5E97D629u; // DEFENSE_GARRISON
-inline constexpr uint32_t    kHashDefenseOuter              = 0x6DA56A3Du; // DEFENSE_OUTER
+inline constexpr uint32_t    kHashDefenseGarrison           = MakeHash("DISTRICT_DEFENSE_GARRISON");    // 0x5E97D629u
+inline constexpr uint32_t    kHashDefenseOuter              = MakeHash("DISTRICT_DEFENSE_OUTER");       // 0x6DA56A3Du
 
-// Diplomacy Actions, Statements, Warnings & Promises
-inline constexpr uint32_t    kHashActSetDelegation          = MakeHash("SET_DELEGATION");
-inline constexpr uint32_t    kHashActSetEmbassy             = MakeHash("SET_EMBASSY");
-inline constexpr uint32_t    kHashActDeclareFriend          = MakeHash("DECLARE_FRIEND");
-inline constexpr uint32_t    kHashActRenewAlliance          = MakeHash("RENEW_ALLIANCE");
-inline constexpr uint32_t    kHashActSetOpenBorders         = MakeHash("SET_OPEN_BORDERS");
-inline constexpr uint32_t    kHashActMakePromise            = MakeHash("MAKE_PROMISE");
-inline constexpr uint32_t    kHashStmtWarnTroops            = MakeHash("WARNING_TOO_MANY_TROOPS_NEAR_ME");
-inline constexpr uint32_t    kHashStmtWarnSettle            = MakeHash("WARNING_DONT_SETTLE_NEAR_ME");
-inline constexpr uint32_t    kHashStmtWarnConvert           = MakeHash("WARNING_STOP_CONVERTING_MY_CITIES");
-inline constexpr uint32_t    kHashStmtWarnSpy               = MakeHash("WARNING_STOP_SPYING_ON_ME");
-inline constexpr uint32_t    kHashStmtWarnArtifacts         = MakeHash("WARNING_STOP_DIGGING_UP_ARTIFACTS");
-inline constexpr uint32_t    kHashPromiseBorderTroops       = 0x9C55A0D8u; // Move Troops from Border promise hash
-inline constexpr uint32_t    kHashPromiseDontSettle         = MakeHash("PROMISE_DONT_SETTLE_NEAR_ME");
-inline constexpr uint32_t    kHashPromiseDontConvert        = MakeHash("PROMISE_DONT_CONVERT_MY_CITIES");
-inline constexpr uint32_t    kHashPromiseDontSpy            = MakeHash("PROMISE_DONT_SPY_ON_ME");
-inline constexpr uint32_t    kHashPromiseDontDigArtifacts   = MakeHash("PROMISE_DONT_DIG_UP_MY_ARTIFACTS");
-inline constexpr uint32_t    kHashDiploSurpriseWar          = MakeHash("DIPLOACTION_DECLARE_SURPRISE_WAR");
-inline constexpr uint32_t    kHashDiploDenounce             = MakeHash("DIPLOACTION_DENOUNCE");
-inline constexpr uint32_t    kHashDiploProposeTrade         = MakeHash("DIPLOACTION_PROPOSE_TRADE");
-inline constexpr uint32_t    kHashDiploDemandTribute        = MakeHash("DIPLOACTION_DEMAND_TRIBUTE");
-inline constexpr uint32_t    kHashDiploDelegation           = MakeHash("DIPLOACTION_DIPLOMATIC_DELEGATION");
-inline constexpr uint32_t    kHashDiploEmbassy              = MakeHash("DIPLOACTION_RESIDENT_EMBASSY");
-inline constexpr uint32_t    kHashDiploKeepPromiseSettle    = MakeHash("DIPLOACTION_KEEP_PROMISE_DONT_SETTLE_TOO_NEAR");
-inline constexpr uint32_t    kHashDiploKeepPromiseConvert   = MakeHash("DIPLOACTION_KEEP_PROMISE_DONT_CONVERT");
-inline constexpr uint32_t    kHashDiploKeepPromiseSpy       = MakeHash("DIPLOACTION_KEEP_PROMISE_DONT_SPY");
-inline constexpr uint32_t    kHashDiploKeepPromiseArtifacts = MakeHash("DIPLOACTION_KEEP_PROMISE_DONT_DIG_ARTIFACTS");
-inline constexpr uint32_t    kHashWarSurprise               = MakeHash("SURPRISE_WAR");
+// Diplomacy Actions, Statements, Warnings, Promises & WarTypes
+inline constexpr uint32_t    kHashActMakeDeal               = MakeHash("MAKE_DEAL");                    // 0x84E9DC8Au
+inline constexpr uint32_t    kHashActDenounce               = MakeHash("DENOUNCE");                     // 0x95FDE458u
+inline constexpr uint32_t    kHashActSetWarState            = MakeHash("SET_WAR_STATE");                // 0x44001A67u
+inline constexpr uint32_t    kHashActSetDelegation          = MakeHash("SET_DELEGATION");               // 0xC08D3473u
+inline constexpr uint32_t    kHashActSetEmbassy             = MakeHash("SET_EMBASSY");                  // 0xE7BAC8F1u
+inline constexpr uint32_t    kHashActDeclareFriend          = MakeHash("DECLARE_FRIEND");               // 0xC0B4A8BFu
+inline constexpr uint32_t    kHashActAlly                   = MakeHash("ALLY");                         // 0xCAE88246u
+inline constexpr uint32_t    kHashActRenewAlliance          = MakeHash("RENEW_ALLIANCE");               // 0x0F46727Fu
+inline constexpr uint32_t    kHashActSetOpenBorders         = MakeHash("SET_OPEN_BORDERS");             // 0xB4F9542Du
+inline constexpr uint32_t    kHashActMakePromise            = MakeHash("MAKE_PROMISE");                 // 0x7A5C1020u
+inline constexpr uint32_t    kHashStmtWarnTroops            = MakeHash("WARNING_TOO_MANY_TROOPS_NEAR_ME"); // 0xFD477C47u
+inline constexpr uint32_t    kHashStmtWarnSettle            = MakeHash("WARNING_DONT_SETTLE_NEAR_ME");  // 0xBDC2FDABu
+inline constexpr uint32_t    kHashStmtWarnConvert           = MakeHash("WARNING_STOP_CONVERTING_MY_CITIES"); // 0x7E1DC89Cu
+inline constexpr uint32_t    kHashStmtWarnSpy               = MakeHash("WARNING_STOP_SPYING_ON_ME");    // 0x20592D83u
+inline constexpr uint32_t    kHashStmtWarnArtifacts         = MakeHash("WARNING_STOP_DIGGING_UP_ARTIFACTS"); // 0x9BA93CC2u
+inline constexpr uint32_t    kHashPromiseBorderTroops       = MakeHash("PLEDGE_KEEP_TROOPS_AWAY_FROM_ME"); // 0x9C55A0D8u (C++ pledge hash)
+inline constexpr uint32_t    kHashPromiseKeepTroopsAway     = MakeHash("PROMISE_KEEP_TROOPS_AWAY_FROM_ME"); // 0x46209C01u (Lua PromiseTypes hash)
+inline constexpr uint32_t    kHashPromiseDontSettle         = MakeHash("PROMISE_DONT_SETTLE_NEAR_ME");  // 0xFADF5055u
+inline constexpr uint32_t    kHashPromiseDontConvert        = MakeHash("PROMISE_DONT_CONVERT_MY_CITIES"); // 0xEF5EA8C1u
+inline constexpr uint32_t    kHashPromiseDontSpy            = MakeHash("PROMISE_DONT_SPY_ON_ME");       // 0xC298A89Cu
+inline constexpr uint32_t    kHashPromiseDontDigArtifacts   = MakeHash("PROMISE_DONT_DIG_UP_MY_ARTIFACTS"); // 0x1347B09Fu
+inline constexpr uint32_t    kHashDiploDeclareFriendship    = MakeHash("DIPLOACTION_DECLARE_FRIENDSHIP"); // 0xE6955567u
+inline constexpr uint32_t    kHashDiploRenewAlliance        = MakeHash("DIPLOACTION_RENEW_ALLIANCE");   // 0xAC51799Cu
+inline constexpr uint32_t    kHashDiploSurpriseWar          = MakeHash("DIPLOACTION_DECLARE_SURPRISE_WAR"); // 0x1B4D9D8Fu
+inline constexpr uint32_t    kHashDiploFormalWar            = MakeHash("DIPLOACTION_DECLARE_FORMAL_WAR"); // 0x1379DA9Eu
+inline constexpr uint32_t    kHashDiploHolyWar              = MakeHash("DIPLOACTION_DECLARE_HOLY_WAR"); // 0x254DE4EAu
+inline constexpr uint32_t    kHashDiploLiberationWar        = MakeHash("DIPLOACTION_DECLARE_LIBERATION_WAR"); // 0x3D16F838u
+inline constexpr uint32_t    kHashDiploReconquestWar        = MakeHash("DIPLOACTION_DECLARE_RECONQUEST_WAR"); // 0xB79338FAu
+inline constexpr uint32_t    kHashDiploProtectorateWar      = MakeHash("DIPLOACTION_DECLARE_PROTECTORATE_WAR"); // 0x49EC28F1u
+inline constexpr uint32_t    kHashDiploColonialWar          = MakeHash("DIPLOACTION_DECLARE_COLONIAL_WAR"); // 0x79083542u
+inline constexpr uint32_t    kHashDiploTerritorialWar       = MakeHash("DIPLOACTION_DECLARE_TERRITORIAL_WAR"); // 0x8AE1DA02u
+inline constexpr uint32_t    kHashDiploGoldenAgeWar         = MakeHash("DIPLOACTION_DECLARE_GOLDEN_AGE_WAR"); // 0x15B9A4DBu
+inline constexpr uint32_t    kHashDiploRetributionWar       = MakeHash("DIPLOACTION_DECLARE_WAR_OF_RETRIBUTION"); // 0x01D50F1Cu
+inline constexpr uint32_t    kHashDiploIdeologicalWar       = MakeHash("DIPLOACTION_DECLARE_IDEOLOGICAL_WAR"); // 0x64219CD1u
+inline constexpr uint32_t    kHashDiploMinorCivWar          = MakeHash("DIPLOACTION_DECLARE_WAR_MINOR_CIV"); // 0x82C56017u
+inline constexpr uint32_t    kHashDiploDenounce             = MakeHash("DIPLOACTION_DENOUNCE");         // 0xA9B9DCBFu
+inline constexpr uint32_t    kHashDiploProposeTrade         = MakeHash("DIPLOACTION_PROPOSE_TRADE");    // 0x00EB1858u
+inline constexpr uint32_t    kHashDiploProposePeaceDeal     = MakeHash("DIPLOACTION_PROPOSE_PEACE_DEAL"); // 0x72F8DED3u
+inline constexpr uint32_t    kHashDiploDemandTribute        = MakeHash("DIPLOACTION_DEMAND_TRIBUTE");   // 0x03D12C08u
+inline constexpr uint32_t    kHashDiploViewTrade            = MakeHash("DIPLOACTION_VIEW_TRADE");       // 0xD6C8E272u
+inline constexpr uint32_t    kHashDiploViewDemandTribute    = MakeHash("DIPLOACTION_VIEW_DEMAND_TRIBUTE"); // 0x4802DDE8u
+inline constexpr uint32_t    kHashDiploDelegation           = MakeHash("DIPLOACTION_DIPLOMATIC_DELEGATION"); // 0x1EC6B6B0u
+inline constexpr uint32_t    kHashDiploEmbassy              = MakeHash("DIPLOACTION_RESIDENT_EMBASSY"); // 0xD836CCFCu
+inline constexpr uint32_t    kHashDiploRequestAssistance    = MakeHash("DIPLOACTION_REQUEST_ASSISTANCE"); // 0xAF21F087u
+inline constexpr uint32_t    kHashDiploMilitaryRequest      = MakeHash("DIPLOACTION_MILITARY_REQUEST"); // 0x653F02A1u
+inline constexpr uint32_t    kHashDiploGrantInfluenceToken  = MakeHash("DIPLOACTION_GRANT_INFLUENCE_TOKEN"); // 0xF442E9C4u
+inline constexpr uint32_t    kHashDiploGiftUnit             = MakeHash("DIPLOACTION_GIFT_UNIT");        // 0x6A6803F9u
+inline constexpr uint32_t    kHashDiploLiberateCity         = MakeHash("DIPLOACTION_LIBERATE_CITY");    // 0x969F729Au
+inline constexpr uint32_t    kHashDiploUseNuclearWeapon     = MakeHash("DIPLOACTION_USE_NUCLEAR_WEAPON"); // 0xA38D1E2Du
+inline constexpr uint32_t    kHashDiploAllianceResearch     = MakeHash("DIPLOACTION_ALLIANCE_RESEARCH"); // 0x19AF6F33u
+inline constexpr uint32_t    kHashDiploAllianceMilitary     = MakeHash("DIPLOACTION_ALLIANCE_MILITARY"); // 0x0C2AC2E9u
+inline constexpr uint32_t    kHashDiploAllianceEconomic     = MakeHash("DIPLOACTION_ALLIANCE_ECONOMIC"); // 0x955D33B6u
+inline constexpr uint32_t    kHashDiploAllianceCultural     = MakeHash("DIPLOACTION_ALLIANCE_CULTURAL"); // 0x8B40AA67u
+inline constexpr uint32_t    kHashDiploAllianceReligious    = MakeHash("DIPLOACTION_ALLIANCE_RELIGIOUS"); // 0x55D1522Du
+inline constexpr uint32_t    kHashDiploKeepPromiseSettle    = MakeHash("DIPLOACTION_KEEP_PROMISE_DONT_SETTLE_TOO_NEAR"); // 0x7A8B5428u
+inline constexpr uint32_t    kHashDiploKeepPromiseConvert   = MakeHash("DIPLOACTION_KEEP_PROMISE_DONT_CONVERT"); // 0xE05BB2E3u
+inline constexpr uint32_t    kHashDiploKeepPromiseSpy       = MakeHash("DIPLOACTION_KEEP_PROMISE_DONT_SPY"); // 0x9CC51404u
+inline constexpr uint32_t    kHashDiploKeepPromiseArtifacts = MakeHash("DIPLOACTION_KEEP_PROMISE_DONT_DIG_ARTIFACTS"); // 0x85E6EF32u
+inline constexpr uint32_t    kHashWarSurprise               = MakeHash("SURPRISE_WAR");                 // 0x4396D725u
+inline constexpr uint32_t    kHashWarFormal                 = MakeHash("FORMAL_WAR");                   // 0x73B8C966u
+inline constexpr uint32_t    kHashWarHoly                   = MakeHash("HOLY_WAR");                     // 0x09E5F2AEu
+inline constexpr uint32_t    kHashWarReconquest             = MakeHash("RECONQUEST_WAR");               // 0x75729CCCu
+inline constexpr uint32_t    kHashWarLiberation             = MakeHash("LIBERATION_WAR");               // 0xFFF75C0Eu
+inline constexpr uint32_t    kHashWarDefensivePact          = MakeHash("DEFENSIVE_PACT");               // 0xFB189687u
+inline constexpr uint32_t    kHashWarJoint                  = MakeHash("JOINT_WAR");                    // 0x1D3FE969u
+inline constexpr uint32_t    kHashWarSuzerain               = MakeHash("SUZERAIN_WAR");                 // 0x5064CE64u
+inline constexpr uint32_t    kHashWarProtectorate           = MakeHash("PROTECTORATE_WAR");             // 0x114B1C94u
+inline constexpr uint32_t    kHashWarColonial               = MakeHash("COLONIAL_WAR");                 // 0x21D37FE8u
+inline constexpr uint32_t    kHashWarTerritorial            = MakeHash("TERRITORIAL_WAR");              // 0x4599AE3Fu
+inline constexpr uint32_t    kHashWarGoldenAge              = MakeHash("GOLDEN_AGE_WAR");               // 0xD75800EDu
+inline constexpr uint32_t    kHashWarEmergency              = MakeHash("EMERGENCY_WAR");                // 0x01F4DE45u
+inline constexpr uint32_t    kHashWarRetribution            = MakeHash("WAR_OF_RETRIBUTION");           // 0x38EB3CECu
+inline constexpr uint32_t    kHashWarIdeological            = MakeHash("IDEOLOGICAL_WAR");              // 0xAB59E8ECu
 
 // Common Player / City / Unit Operations, Commands, Parameters, Activities & Yields
-inline constexpr uint32_t    kHashPlayerOpChooseTech        = MakeHash("RESEARCH");       // 0x6E273371 (Player::Operations::Manager::MakeRequest)
-inline constexpr uint32_t    kHashPlayerOpChooseCivic       = MakeHash("PROGRESS_CIVIC"); // 0x9FA5C528 (Player::Operations::Manager::MakeRequest)
-inline constexpr uint32_t    kHashCityOpBuild               = MakeHash("CITYOPERATION_BUILD");
-inline constexpr uint32_t    kHashCityCmdPurchase           = MakeHash("CITYCOMMAND_PURCHASE");
-inline constexpr uint32_t    kHashCityCmdSwapTileOwner      = MakeHash("CITYCOMMAND_SWAP_TILE_OWNER");
-inline constexpr uint32_t    kHashCityCmdWmdStrike          = MakeHash("CITYCOMMAND_WMD_STRIKE");
-inline constexpr uint32_t    kHashUnitCmdCancel             = MakeHash("UNITCOMMAND_CANCEL");
-inline constexpr uint32_t    kHashUnitCmdDelete             = MakeHash("UNITCOMMAND_DELETE");
-inline constexpr uint32_t    kHashUnitCmdPromote            = MakeHash("UNITCOMMAND_PROMOTE");
-inline constexpr uint32_t    kHashUnitCmdUpgrade            = MakeHash("UNITCOMMAND_UPGRADE");
-inline constexpr uint32_t    kHashUnitCmdCondemnHeretic     = MakeHash("UNITCOMMAND_CONDEMN_HERETIC");
-inline constexpr uint32_t    kHashUnitOpMoveTo              = MakeHash("UNITOPERATION_MOVE_TO");
-inline constexpr uint32_t    kHashUnitOpFoundCity           = MakeHash("UNITOPERATION_FOUND_CITY");
-inline constexpr uint32_t    kHashUnitOpHeal                = MakeHash("UNITOPERATION_HEAL");
-inline constexpr uint32_t    kHashUnitOpRangeAttack         = MakeHash("UNITOPERATION_RANGE_ATTACK");
-inline constexpr uint32_t    kHashUnitOpSpyCounterspy       = MakeHash("UNITOPERATION_SPY_COUNTERSPY");
-inline constexpr uint32_t    kHashUnitOpSpyListeningPost    = MakeHash("UNITOPERATION_SPY_LISTENING_POST");
+inline constexpr uint32_t    kHashPlayerOpChooseTech        = MakeHash("RESEARCH");                     // 0x6E273371u
+inline constexpr uint32_t    kHashPlayerOpChooseCivic       = MakeHash("PROGRESS_CIVIC");               // 0x9FA5C528u
+inline constexpr uint32_t    kHashPlayerOpDiploDeclareWar   = MakeHash("DECLARE_WAR");              // 0xB6E469AFu (Lua PlayerOperations.DIPLOMACY_DECLARE_WAR)
+inline constexpr uint32_t    kHashPlayerOpDiploMakePeace    = MakeHash("MAKE_PEACE");               // 0x19A71B70u (Lua PlayerOperations.DIPLOMACY_MAKE_PEACE)
+inline constexpr uint32_t    kHashPlayerOpFoundPantheon     = MakeHash("FOUND_PANTHEON");               // 0x9671C7D1u
+inline constexpr uint32_t    kHashPlayerOpFoundReligion     = MakeHash("FOUND_RELIGION");               // 0xA4DAFFB5u
+inline constexpr uint32_t    kHashPlayerOpAddBelief         = MakeHash("ADD_BELIEF");                   // 0xF8828E24u
+inline constexpr uint32_t    kHashPlayerOpGiveInfluenceToken = MakeHash("GIVE_INFLUENCE_TOKEN");        // 0x99EC0BCEu
+inline constexpr uint32_t    kHashPlayerOpRecruitGp         = MakeHash("RECRUIT_GREAT_PERSON");         // 0xE8E854BAu
+inline constexpr uint32_t    kHashPlayerOpRejectGp          = MakeHash("REJECT_GREAT_PERSON");          // 0x05ACE248u
+inline constexpr uint32_t    kHashPlayerOpPatronizeGp       = MakeHash("PATRONIZE_GREAT_PERSON");       // 0xEBDEB9F6u
+inline constexpr uint32_t    kHashPlayerOpUnlockPolicies    = MakeHash("UNLOCK_POLICIES");              // 0xBD51F5F4u
+inline constexpr uint32_t    kHashPlayerOpLevyMilitary      = MakeHash("LEVY_MILITARY");                // 0xE6E2DBB2u
+inline constexpr uint32_t    kHashPlayerOpReturnLeviedMil   = MakeHash("RETURN_LEVIED_MILITARY");       // 0x61AEE7DDu
+inline constexpr uint32_t    kHashPlayerOpSetEscapeRoute    = MakeHash("SET_ESCAPE_ROUTE");             // 0x63737DC4u
+inline constexpr uint32_t    kHashPlayerOpChooseArtifact    = MakeHash("CHOOSE_ARTIFACT_PLAYER");       // 0x07247E03u
+inline constexpr uint32_t    kHashPlayerOpAppointGovernor   = MakeHash("APPOINT_GOVERNOR");             // 0xA68659ABu
+inline constexpr uint32_t    kHashPlayerOpAssignGovernor    = MakeHash("ASSIGN_GOVERNOR");              // 0xF97C278Bu
+inline constexpr uint32_t    kHashPlayerOpPromoteGovernor   = MakeHash("PROMOTE_GOVERNOR");             // 0x7D3DA99Du
+inline constexpr uint32_t    kHashPlayerOpCommemorate       = MakeHash("COMMEMORATE");                  // 0x9E4DDFD9u
+inline constexpr uint32_t    kHashPlayerOpAcceptEmergency   = MakeHash("ACCEPT_EMERGENCY");             // 0xEDBB0064u
+inline constexpr uint32_t    kHashPlayerOpRejectEmergency   = MakeHash("REJECT_EMERGENCY");             // 0xD57E9EB6u
+inline constexpr uint32_t    kHashPlayerOpWcResBid          = MakeHash("WORLD_CONGRESS_RESOLUTION_BID"); // 0x4F830671u
+inline constexpr uint32_t    kHashPlayerOpWcResVote         = MakeHash("WORLD_CONGRESS_RESOLUTION_VOTE"); // 0xB0CFD998u
+inline constexpr uint32_t    kHashPlayerOpWcResSelection    = MakeHash("WORLD_CONGRESS_RESOLUTION_SELECTION"); // 0x89885D57u
+inline constexpr uint32_t    kHashPlayerOpWcDiscVote        = MakeHash("WORLD_CONGRESS_DISCUSSION_VOTE"); // 0x456CA949u
+inline constexpr uint32_t    kHashPlayerOpWcDiscSelection   = MakeHash("WORLD_CONGRESS_DISCUSSION_SELECTION"); // 0xE4D75DE3u
+inline constexpr uint32_t    kHashPlayerOpWcSubmitTurn      = MakeHash("WORLD_CONGRESS_SUBMIT_TURN");   // 0x35239B93u
+inline constexpr uint32_t    kHashCityOpBuild               = MakeHash("CITYOPERATION_BUILD");          // 0x2C0F4A46u
+inline constexpr uint32_t    kHashCityCmdPurchase           = MakeHash("PURCHASE");                     // 0x58DBB288u (City::Commands::Purchase::Purchase 0x6802F0)
+inline constexpr uint32_t    kHashCityCmdRangeAttack        = MakeHash("CITYCOMMAND_RANGE_ATTACK");     // 0x8ABCCCC1u
+inline constexpr uint32_t    kHashCityCmdSetFocus           = MakeHash("CITYCOMMAND_SET_FOCUS");        // 0x8D20552Au
+inline constexpr uint32_t    kHashCityCmdDestroy            = MakeHash("CITYCOMMAND_DESTROY");          // 0x7B72D9EAu
+inline constexpr uint32_t    kHashCityCmdNameCity           = MakeHash("CITYCOMMAND_NAME_CITY");        // 0xD79111D4u
+inline constexpr uint32_t    kHashCityCmdSwapTileOwner      = MakeHash("CITYCOMMAND_SWAP_TILE_OWNER");  // 0xB894D3B7u
+inline constexpr uint32_t    kHashCityCmdWmdStrike          = MakeHash("CITYCOMMAND_WMD_STRIKE");       // 0x28A1A8D9u
+inline constexpr uint32_t    kHashUnitCmdCancel             = MakeHash("UNITCOMMAND_CANCEL");           // 0x1FC9AF6Du
+inline constexpr uint32_t    kHashUnitCmdDelete             = MakeHash("UNITCOMMAND_DELETE");           // 0x73CD1698u
+inline constexpr uint32_t    kHashUnitCmdPromote            = MakeHash("UNITCOMMAND_PROMOTE");          // 0xB4EDD43Fu
+inline constexpr uint32_t    kHashUnitCmdUpgrade            = MakeHash("UNITCOMMAND_UPGRADE");          // 0xD34B69C0u
+inline constexpr uint32_t    kHashUnitCmdCondemnHeretic     = MakeHash("UNITCOMMAND_CONDEMN_HERETIC");  // 0xDC60E164u
+inline constexpr uint32_t    kHashUnitCmdAutomate           = MakeHash("UNITCOMMAND_AUTOMATE");         // 0x353E51F5u
+inline constexpr uint32_t    kHashUnitCmdWake               = MakeHash("UNITCOMMAND_WAKE");             // 0x0BF458E5u
+inline constexpr uint32_t    kHashUnitCmdStopAutomation     = MakeHash("UNITCOMMAND_STOP_AUTOMATION");  // 0x9C9E40C4u
+inline constexpr uint32_t    kHashUnitCmdGift               = MakeHash("UNITCOMMAND_GIFT");             // 0x8AE0007Du
+inline constexpr uint32_t    kHashUnitCmdEnterFormation     = MakeHash("UNITCOMMAND_ENTER_FORMATION");  // 0xC9903C80u
+inline constexpr uint32_t    kHashUnitCmdExitFormation      = MakeHash("UNITCOMMAND_EXIT_FORMATION");   // 0xFCFE4C4Du
+inline constexpr uint32_t    kHashUnitCmdFormCorps          = MakeHash("UNITCOMMAND_FORM_CORPS");       // 0x1D13421Du
+inline constexpr uint32_t    kHashUnitCmdFormArmy           = MakeHash("UNITCOMMAND_FORM_ARMY");        // 0xAE2337D1u
+inline constexpr uint32_t    kHashUnitCmdPlunderTradeRoute  = MakeHash("UNITCOMMAND_PLUNDER_TRADE_ROUTE"); // 0x5EA751E8u
+inline constexpr uint32_t    kHashUnitCmdNameUnit           = MakeHash("UNITCOMMAND_NAME_UNIT");        // 0xAD2ECAD4u
+inline constexpr uint32_t    kHashUnitCmdActivateGp         = MakeHash("UNITCOMMAND_ACTIVATE_GREAT_PERSON"); // 0x165502D8u
+inline constexpr uint32_t    kHashUnitCmdBuildingProd       = MakeHash("UNITCOMMAND_BUILDING_PRODUCTION"); // 0xFD1BD244u
+inline constexpr uint32_t    kHashUnitCmdDistrictProd       = MakeHash("UNITCOMMAND_DISTRICT_PRODUCTION"); // 0xB8E60F7Fu
+inline constexpr uint32_t    kHashUnitCmdWonderProd         = MakeHash("UNITCOMMAND_WONDER_PRODUCTION"); // 0x666D2D87u
+inline constexpr uint32_t    kHashUnitCmdProjectProd        = MakeHash("UNITCOMMAND_PROJECT_PRODUCTION"); // 0xB3EC17D3u
+inline constexpr uint32_t    kHashUnitCmdHarvestWonder      = MakeHash("UNITCOMMAND_HARVEST_WONDER");   // 0x0F423544u
+inline constexpr uint32_t    kHashUnitCmdAirlift            = MakeHash("UNITCOMMAND_AIRLIFT");          // 0x2A50A9D8u
+inline constexpr uint32_t    kHashUnitCmdParadrop           = MakeHash("UNITCOMMAND_PARADROP");         // 0xD854F833u
+inline constexpr uint32_t    kHashUnitCmdPriorityTarget     = MakeHash("UNITCOMMAND_PRIORITY_TARGET");  // 0x940A6C81u
+inline constexpr uint32_t    kHashUnitCmdMoveJump           = MakeHash("UNITCOMMAND_MOVE_JUMP");        // 0x9FF82652u
+inline constexpr uint32_t    kHashUnitCmdSpreadDissent      = MakeHash("UNITCOMMAND_SPREAD_DISSENT");   // 0xB45E3413u
+inline constexpr uint32_t    kHashUnitOpMoveTo              = MakeHash("UNITOPERATION_MOVE_TO");        // 0x580F2F68u
+inline constexpr uint32_t    kHashUnitOpMoveToUnit          = MakeHash("UNITOPERATION_MOVE_TO_UNIT");   // 0x59047564u
+inline constexpr uint32_t    kHashUnitOpRouteTo             = MakeHash("UNITOPERATION_ROUTE_TO");       // 0x411AC6DFu
+inline constexpr uint32_t    kHashUnitOpFoundCity           = MakeHash("UNITOPERATION_FOUND_CITY");     // 0x5733AC6Cu
+inline constexpr uint32_t    kHashUnitOpHeal                = MakeHash("UNITOPERATION_HEAL");           // 0x7EB896FBu
+inline constexpr uint32_t    kHashUnitOpFortify             = MakeHash("UNITOPERATION_FORTIFY");        // 0xD3A6F7E8u
+inline constexpr uint32_t    kHashUnitOpAlert               = MakeHash("UNITOPERATION_ALERT");          // 0xE547BC17u
+inline constexpr uint32_t    kHashUnitOpSleep               = MakeHash("UNITOPERATION_SLEEP");          // 0xFD89387Au
+inline constexpr uint32_t    kHashUnitOpSkipTurn            = MakeHash("UNITOPERATION_SKIP_TURN");      // 0x2C681908u
+inline constexpr uint32_t    kHashUnitOpWaitFor             = MakeHash("UNITOPERATION_WAIT_FOR");       // 0xCBB2F941u
+inline constexpr uint32_t    kHashUnitOpAutomateExplore     = MakeHash("UNITOPERATION_AUTOMATE_EXPLORE"); // 0x9C0B44C6u
+inline constexpr uint32_t    kHashUnitOpRangeAttack         = MakeHash("UNITOPERATION_RANGE_ATTACK");   // 0x09D0292Au
+inline constexpr uint32_t    kHashUnitOpAirAttack           = MakeHash("UNITOPERATION_AIR_ATTACK");     // 0x1F633B1Eu
+inline constexpr uint32_t    kHashUnitOpWmdStrike           = MakeHash("UNITOPERATION_WMD_STRIKE");     // 0x98ECA9EAu
+inline constexpr uint32_t    kHashUnitOpCoastalRaid         = MakeHash("UNITOPERATION_COASTAL_RAID");   // 0xCFB9B561u
+inline constexpr uint32_t    kHashUnitOpPillage             = MakeHash("UNITOPERATION_PILLAGE");        // 0x4885D724u
+inline constexpr uint32_t    kHashUnitOpPillageRoute        = MakeHash("UNITOPERATION_PILLAGE_ROUTE");  // 0xCD8CD1EEu
+inline constexpr uint32_t    kHashUnitOpDeploy              = MakeHash("UNITOPERATION_DEPLOY");         // 0x14153AA4u
+inline constexpr uint32_t    kHashUnitOpRebase              = MakeHash("UNITOPERATION_REBASE");         // 0xC124D677u
+inline constexpr uint32_t    kHashUnitOpEmbark              = MakeHash("UNITOPERATION_EMBARK");         // 0x1124B3D3u
+inline constexpr uint32_t    kHashUnitOpDisembark           = MakeHash("UNITOPERATION_DISEMBARK");      // 0x324E52E7u
+inline constexpr uint32_t    kHashUnitOpSwapUnits           = MakeHash("UNITOPERATION_SWAP_UNITS");     // 0x7FA205D1u
+inline constexpr uint32_t    kHashUnitOpUpgrade             = MakeHash("UNITOPERATION_UPGRADE");        // 0xD25FE9AEu
+inline constexpr uint32_t    kHashUnitOpRetrain             = MakeHash("UNITOPERATION_RETRAIN");        // 0x41DF0E9Fu
+inline constexpr uint32_t    kHashUnitOpBuildImprovement    = MakeHash("UNITOPERATION_BUILD_IMPROVEMENT"); // 0x1D60E778u
+inline constexpr uint32_t    kHashUnitOpBuildImprAdjacent   = MakeHash("UNITOPERATION_BUILD_IMPROVEMENT_ADJACENT"); // 0x38541AC6u
+inline constexpr uint32_t    kHashUnitOpBuildRoute          = MakeHash("UNITOPERATION_BUILD_ROUTE");    // 0x06E68AEFu
+inline constexpr uint32_t    kHashUnitOpRemoveImprovement   = MakeHash("UNITOPERATION_REMOVE_IMPROVEMENT"); // 0xB1A33524u
+inline constexpr uint32_t    kHashUnitOpRemoveFeature       = MakeHash("UNITOPERATION_REMOVE_FEATURE"); // 0xD1FDE2E6u
+inline constexpr uint32_t    kHashUnitOpHarvestResource     = MakeHash("UNITOPERATION_HARVEST_RESOURCE"); // 0xF4027ACCu
+inline constexpr uint32_t    kHashUnitOpPlantForest         = MakeHash("UNITOPERATION_PLANT_FOREST");   // 0x2C5B585Eu
+inline constexpr uint32_t    kHashUnitOpRepair              = MakeHash("UNITOPERATION_REPAIR");         // 0x08CA367Fu
+inline constexpr uint32_t    kHashUnitOpRepairRoute         = MakeHash("UNITOPERATION_REPAIR_ROUTE");   // 0x0D9C021Eu
+inline constexpr uint32_t    kHashUnitOpRestRepair          = MakeHash("UNITOPERATION_REST_REPAIR");    // 0x7D63187Bu
+inline constexpr uint32_t    kHashUnitOpClearContamination  = MakeHash("UNITOPERATION_CLEAR_CONTAMINATION"); // 0x9582AB1Eu
+inline constexpr uint32_t    kHashUnitOpDesignatePark       = MakeHash("UNITOPERATION_DESIGNATE_PARK"); // 0x3D7D2377u
+inline constexpr uint32_t    kHashUnitOpExcavate            = MakeHash("UNITOPERATION_EXCAVATE");       // 0x5C533ACCu
+inline constexpr uint32_t    kHashUnitOpMakeTradeRoute      = MakeHash("UNITOPERATION_MAKE_TRADE_ROUTE"); // 0x8374D954u
+inline constexpr uint32_t    kHashUnitOpTeleportTo          = MakeHash("UNITOPERATION_TELEPORT_TO");    // 0xC8CE5DFBu
+inline constexpr uint32_t    kHashUnitOpTeleportToCity      = MakeHash("UNITOPERATION_TELEPORT_TO_CITY"); // 0x1E5838B9u
+inline constexpr uint32_t    kHashUnitOpFoundReligion       = MakeHash("UNITOPERATION_FOUND_RELIGION"); // 0xC72FE8FBu
+inline constexpr uint32_t    kHashUnitOpEvangelizeBelief    = MakeHash("UNITOPERATION_EVANGELIZE_BELIEF"); // 0xA4A61AEDu
+inline constexpr uint32_t    kHashUnitOpLaunchInquisition   = MakeHash("UNITOPERATION_LAUNCH_INQUISITION"); // 0xBCC1D2A7u
+inline constexpr uint32_t    kHashUnitOpSpreadReligion      = MakeHash("UNITOPERATION_SPREAD_RELIGION"); // 0x5EEA3A1Au
+inline constexpr uint32_t    kHashUnitOpRemoveHeresy        = MakeHash("UNITOPERATION_REMOVE_HERESY");  // 0xE24F39A9u
+inline constexpr uint32_t    kHashUnitOpReligiousHeal       = MakeHash("UNITOPERATION_RELIGIOUS_HEAL"); // 0xB2BDB074u
+inline constexpr uint32_t    kHashUnitOpConvertBarbarians   = MakeHash("UNITOPERATION_CONVERT_BARBARIANS"); // 0x4CAB9003u
+inline constexpr uint32_t    kHashUnitOpTourismBomb         = MakeHash("UNITOPERATION_TOURISM_BOMB");   // 0x852CE4DFu
+inline constexpr uint32_t    kHashUnitOpSpyCounterspy       = MakeHash("UNITOPERATION_SPY_COUNTERSPY"); // 0x886FFCD1u
+inline constexpr uint32_t    kHashUnitOpSpyListeningPost    = MakeHash("UNITOPERATION_SPY_LISTENING_POST"); // 0xC70C4768u
+inline constexpr uint32_t    kHashUnitOpSpyGainSources      = MakeHash("UNITOPERATION_SPY_GAIN_SOURCES"); // 0xED72B77Du
+inline constexpr uint32_t    kHashUnitOpSpySiphonFunds      = MakeHash("UNITOPERATION_SPY_SIPHON_FUNDS"); // 0x223EEA54u
+inline constexpr uint32_t    kHashUnitOpSpyStealTechBoost   = MakeHash("UNITOPERATION_SPY_STEAL_TECH_BOOST"); // 0xD8687469u
+inline constexpr uint32_t    kHashUnitOpSpySabotageProd     = MakeHash("UNITOPERATION_SPY_SABOTAGE_PRODUCTION"); // 0x09C1ECC1u
+inline constexpr uint32_t    kHashUnitOpSpyDisruptRocketry  = MakeHash("UNITOPERATION_SPY_DISRUPT_ROCKETRY"); // 0xC31647E8u
+inline constexpr uint32_t    kHashUnitOpSpyGreatWorkHeist   = MakeHash("UNITOPERATION_SPY_GREAT_WORK_HEIST"); // 0x1CF0D742u
+inline constexpr uint32_t    kHashUnitOpSpyRecruitPartisans = MakeHash("UNITOPERATION_SPY_RECRUIT_PARTISANS"); // 0xD575985Bu
+inline constexpr uint32_t    kHashUnitOpSpyFomentUnrest     = MakeHash("UNITOPERATION_SPY_FOMENT_UNREST"); // 0xA5D4E1A9u
+inline constexpr uint32_t    kHashUnitOpSpyNeutralizeGov    = MakeHash("UNITOPERATION_SPY_NEUTRALIZE_GOVERNOR"); // 0xC08A9AD9u
+inline constexpr uint32_t    kHashUnitOpSpyFabricateScandal = MakeHash("UNITOPERATION_SPY_FABRICATE_SCANDAL"); // 0x96B7DF5Au
+inline constexpr uint32_t    kHashUnitOpSpyBreachDam        = MakeHash("UNITOPERATION_SPY_BREACH_DAM"); // 0xF4921FDCu
+inline constexpr uint32_t    kHashUnitOpSpyTravelNewCity    = MakeHash("UNITOPERATION_SPY_TRAVEL_NEW_CITY"); // 0xB2CCA377u
 inline constexpr uint32_t    kHashParamX0                   = MakeHash("PARAM_X0");
 inline constexpr uint32_t    kHashParamY0                   = MakeHash("PARAM_Y0");
 inline constexpr uint32_t    kHashParamX1                   = MakeHash("PARAM_X1");
@@ -770,10 +1043,15 @@ inline constexpr uint32_t    kHashParamSwapTileOwner        = MakeHash("PARAM_SW
 inline constexpr uint32_t    kHashParamQueueLocation        = MakeHash("PARAM_QUEUE_LOCATION");
 inline constexpr uint32_t    kHashParamQueueSourceLocation  = MakeHash("PARAM_QUEUE_SOURCE_LOCATION");
 inline constexpr uint32_t    kHashParamQueueDestLocation    = MakeHash("PARAM_QUEUE_DESTINATION_LOCATION");
-inline constexpr uint32_t    kHashActivityHold              = MakeHash("ACTIVITY_HOLD");
-inline constexpr uint32_t    kHashActivitySleep             = MakeHash("ACTIVITY_SLEEP");
-inline constexpr uint32_t    kHashActivitySentry            = MakeHash("ACTIVITY_SENTRY");
-inline constexpr uint32_t    kHashActivityHeal              = MakeHash("ACTIVITY_HEAL");
+inline constexpr uint32_t    kHashActivityAwake             = MakeHash("ACTIVITY_AWAKE");               // 0x6B25012Eu
+inline constexpr uint32_t    kHashActivityHold              = MakeHash("ACTIVITY_HOLD");                // 0x047C048Bu
+inline constexpr uint32_t    kHashActivitySleep             = MakeHash("ACTIVITY_SLEEP");               // 0x024A74EBu
+inline constexpr uint32_t    kHashActivitySentry            = MakeHash("ACTIVITY_SENTRY");              // 0xD0AED661u
+inline constexpr uint32_t    kHashActivityHeal              = MakeHash("ACTIVITY_HEAL");                // 0xB29E7722u
+inline constexpr uint32_t    kHashActivityIntercept         = MakeHash("ACTIVITY_INTERCEPT");           // 0x5FF1BBDFu
+inline constexpr uint32_t    kHashActivityJump              = MakeHash("ACTIVITY_JUMP");                // 0xBC050F9Au
+inline constexpr uint32_t    kHashActivityOperation         = MakeHash("ACTIVITY_OPERATION");           // 0x490CC8E1u
+[[deprecated("ACTIVITY_EXPLORE is not in GameCore::UnitActivityTypes; automated exploration uses kHashUnitOpAutomateExplore / kHashActivityOperation")]]
 inline constexpr uint32_t    kHashActivityExplore           = MakeHash("ACTIVITY_EXPLORE");
 inline constexpr uint32_t    kHashYieldFood                 = MakeHash("YIELD_FOOD");
 inline constexpr uint32_t    kHashYieldProduction           = MakeHash("YIELD_PRODUCTION");
@@ -781,7 +1059,9 @@ inline constexpr uint32_t    kHashYieldGold                 = MakeHash("YIELD_GO
 inline constexpr uint32_t    kHashYieldScience              = MakeHash("YIELD_SCIENCE");
 inline constexpr uint32_t    kHashYieldCulture              = MakeHash("YIELD_CULTURE");
 inline constexpr uint32_t    kHashYieldFaith                = MakeHash("YIELD_FAITH");
-inline constexpr uint32_t    kHashBeliefClassPantheon       = MakeHash("BELIEF_CLASS_PANTHEON");
-inline constexpr uint32_t    kHashBeliefClassFollower       = MakeHash("BELIEF_CLASS_FOLLOWER");
-
+inline constexpr uint32_t    kHashBeliefClassPantheon       = MakeHash("BELIEF_CLASS_PANTHEON");        // 0x7FA7256Eu
+inline constexpr uint32_t    kHashBeliefClassFollower       = MakeHash("BELIEF_CLASS_FOLLOWER");        // 0xE48FE0B5u
+inline constexpr uint32_t    kHashBeliefClassWorship        = MakeHash("BELIEF_CLASS_WORSHIP");         // 0x2BFF8A3Fu
+inline constexpr uint32_t    kHashBeliefClassFounder        = MakeHash("BELIEF_CLASS_FOUNDER");         // 0xB1A49953u
+inline constexpr uint32_t    kHashBeliefClassEnhancer       = MakeHash("BELIEF_CLASS_ENHANCER");        // 0x0CE5068Cu
 }  // namespace civ6_xp2_abi::offsets

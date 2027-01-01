@@ -190,7 +190,7 @@ inline constexpr std::size_t kClose                     = 9;
 inline constexpr std::size_t kCanSeek                   = 11;
 }  // namespace istream_vtbl
 
-// Serialization::OStream (7 slots)
+// Serialization::OStream (7 slots; rva::kVtblMemoryOStream)
 namespace ostream_vtbl {
 inline constexpr std::size_t kSlotCount                 = 7;
 inline constexpr std::size_t kScalarDeletingDtor        = 0;
@@ -294,16 +294,31 @@ enum class TurnPhaseTypes : uint32_t {
 };
 
 enum class VariantValueType : uint16_t {
-    None            = 0u,
-    Bool            = 1u,
-    Int32           = kTypedVariantTypeInt32,   // 2u
-    UInt32          = kTypedVariantTypeUInt32,  // 3u
-    Float           = 4u,
-    Char8           = 5u,
-    Char16          = 6u,
-    Guid            = 7u,
-    VariantMap      = 8u,
-    TypedVariantMap = 10u,
+    None                  = 0u,
+    Bool                  = 1u,
+    Int32                 = kTypedVariantTypeInt32,   // 2u
+    UInt32                = kTypedVariantTypeUInt32,  // 3u
+    Float                 = 4u,
+    Char8                 = 5u,
+    Char16                = 6u,
+    Guid                  = 7u,
+    VariantMap            = 8u,
+    VariantVector         = 9u,
+    TypedVariantMap       = 10u,
+    TypedVariantVector    = 11u,
+    Coord2DInt16          = 12u,
+    Coord2DInt32          = 13u,
+    Coord2DFloat          = 14u,
+    Coord3DInt16          = 15u,
+    Coord3DInt32          = 16u,
+    Coord3DFloat          = 17u,
+    PairInt16             = 18u,
+    PairInt32             = 19u,
+    Int64                 = 20u,
+    UInt64                = 21u,
+    TypedVariantVectorMap = 22u,
+    DDSImage              = 23u,
+    ZLibDDSImage          = 24u,
 };
 
 enum class EndTurnBlockingTypes : uint32_t {
@@ -320,6 +335,23 @@ enum class EndTurnBlockingTypes : uint32_t {
     GovernorPromotion         = MakeHash("ENDTURN_BLOCKING_GOVERNOR_PROMOTION"),      // 0x764AF0DCu
     WorldCongressSession      = MakeHash("ENDTURN_BLOCKING_WORLD_CONGRESS_SESSION"),  // 0xB8251565u
     ConsiderRazeCity          = MakeHash("ENDTURN_BLOCKING_CONSIDER_RAZE_CITY"),      // 0xF510DDC3u
+    Artifact                  = MakeHash("ENDTURN_BLOCKING_ARTIFACT"), // 0xF1FF2B17u
+    CityRangeAttack           = MakeHash("ENDTURN_BLOCKING_CITY_RANGE_ATTACK"), // 0x062A2365u
+    ClaimGreatPerson          = MakeHash("ENDTURN_BLOCKING_CLAIM_GREAT_PERSON"), // 0xC44C30AEu
+    CommemorationAvailable    = MakeHash("ENDTURN_BLOCKING_COMMEMORATION_AVAILABLE"), // 0x31782EA7u
+    ConsiderDisloyalCity      = MakeHash("ENDTURN_BLOCKING_CONSIDER_DISLOYAL_CITY"), // 0xDB118DC0u
+    ConsiderGovernmentChange  = MakeHash("ENDTURN_BLOCKING_CONSIDER_GOVERNMENT_CHANGE"), // 0x57BCFE42u
+    DistrictRangeAttack       = MakeHash("ENDTURN_BLOCKING_DISTRICT_RANGE_ATTACK"), // 0xFB6F82A8u
+    EmergencyNeedsAttention   = MakeHash("ENDTURN_BLOCKING_EMERGENCY_NEEDS_ATTENTION"), // 0x7014723Au
+    GiveInfluenceToken        = MakeHash("ENDTURN_BLOCKING_GIVE_INFLUENCE_TOKEN"), // 0xF7228303u
+    GovernorIdle              = MakeHash("ENDTURN_BLOCKING_GOVERNOR_IDLE"), // 0x2E8DBA23u
+    GovernorOpportunity       = MakeHash("ENDTURN_BLOCKING_GOVERNOR_OPPORTUNITY"), // 0x4A1DE3C5u
+    SpyChooseDragnetPriority  = MakeHash("ENDTURN_BLOCKING_SPY_CHOOSE_DRAGNET_PRIORITY"), // 0x7A1A0383u
+    SpyChooseEscapeRoute      = MakeHash("ENDTURN_BLOCKING_SPY_CHOOSE_ESCAPE_ROUTE"), // 0x52971241u
+    StackedUnits              = MakeHash("ENDTURN_BLOCKING_STACKED_UNITS"), // 0xE78AAF89u
+    UnitNeedsOrders           = MakeHash("ENDTURN_BLOCKING_UNIT_NEEDS_ORDERS"), // 0x24BD94C9u
+    UnitPromotion             = MakeHash("ENDTURN_BLOCKING_UNIT_PROMOTION"), // 0x65BB38F4u
+    WorldCongressLook         = MakeHash("ENDTURN_BLOCKING_WORLD_CONGRESS_LOOK"), // 0x672ED501u
 };
 
 }  // namespace civ6_xp2_abi::host
