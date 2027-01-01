@@ -163,7 +163,7 @@ For automated PE + Ghidra extraction and merging on Linux:
 
 - `tools/install_ghidra.sh`: Downloads and verifies a project-local NSA Ghidra release under gitignored `.tools/ghidra/current`.
 - `tools/run_mixin.sh`: Runs the 4-pass pipeline (`symdb-extract` → Ghidra `tools/ghidra/ExportSymdbOverlay.java` → `symdb_merge.py` → `symdb_check.py`).
-- Additional Ghidra headless scripts under `tools/ghidra/`: `ExportWinFeatures.java` (call-graph, immediate, and `/GR-` vtable feature extraction) and `ExportDecompiledAbiOverlay.java` (decompiled ABI overlay export).
+- `tools/ghidra/ExportWinFeatures.java`: Headless Ghidra script for call-graph, immediate, and `/GR-` vtable feature extraction (used by `symdb-refmatch`).
 
 ## License
 
