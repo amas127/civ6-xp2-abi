@@ -37,6 +37,7 @@ static_assert(std::is_trivially_copyable_v<civ6_xp2_abi::ComponentID>);
 static_assert(std::is_standard_layout_v<civ6_xp2_abi::ComponentID>);
 static_assert(std::is_trivially_destructible_v<civ6_xp2_abi::ComponentID>);
 static_assert(sizeof(civ6_xp2_abi::ComponentID) == 8u);
+static_assert(alignof(civ6_xp2_abi::ComponentID) == 8u);
 static_assert(offsetof(civ6_xp2_abi::ComponentID, playerId) == 0x00u);
 static_assert(offsetof(civ6_xp2_abi::ComponentID, componentType) == 0x02u);
 static_assert(offsetof(civ6_xp2_abi::ComponentID, id) == 0x04u);
@@ -132,8 +133,8 @@ static_assert(civ6_xp2_abi::visibility_layer::kVals == 0x010u);
 static_assert(std::is_trivially_copyable_v<civ6_xp2_abi::UnitInitializationParameters>);
 static_assert(std::is_standard_layout_v<civ6_xp2_abi::UnitInitializationParameters>);
 static_assert(std::is_trivially_destructible_v<civ6_xp2_abi::UnitInitializationParameters>);
-static_assert(sizeof(civ6_xp2_abi::UnitInitializationParameters) == 28u);
-static_assert(alignof(civ6_xp2_abi::UnitInitializationParameters) == 4u);
+static_assert(sizeof(civ6_xp2_abi::UnitInitializationParameters) == 32u);
+static_assert(alignof(civ6_xp2_abi::UnitInitializationParameters) == 8u);
 static_assert(offsetof(civ6_xp2_abi::UnitInitializationParameters, templateType) == 0x00u);
 static_assert(offsetof(civ6_xp2_abi::UnitInitializationParameters, unitType) == 0x04u);
 static_assert(offsetof(civ6_xp2_abi::UnitInitializationParameters, unitId) == 0x08u);
@@ -382,6 +383,40 @@ static_assert(civ6_xp2_abi::offsets::kHashUnitOpSpyBreachDam ==
               civ6_xp2_abi::MakeHash("UNITOPERATION_SPY_BREACH_DAM"));
 static_assert(civ6_xp2_abi::offsets::kHashUnitOpSpyTravelNewCity ==
               civ6_xp2_abi::MakeHash("UNITOPERATION_SPY_TRAVEL_NEW_CITY"));
+// 10 PlayerOperations (Windows 1.0.12.74 binary-confirmed)
+static_assert(civ6_xp2_abi::offsets::kHashPlayerOpExecuteScript == 0xC665AD08u);
+static_assert(civ6_xp2_abi::offsets::kHashPlayerOpStartObserverMode == 0xDAA47655u);
+static_assert(civ6_xp2_abi::offsets::kHashPlayerOpNameCorporation == 0x14180186u);
+static_assert(civ6_xp2_abi::offsets::kHashPlayerOpComplimentPride == 0x9FC14F7Au);
+static_assert(civ6_xp2_abi::offsets::kHashPlayerOpWcIndicateDesire == 0x20260530u);
+static_assert(civ6_xp2_abi::offsets::kHashPlayerOpWcLookedAtAvail == 0x1B75025Au);
+static_assert(civ6_xp2_abi::offsets::kHashPlayerOpHireClan == 0x93D53977u);
+static_assert(civ6_xp2_abi::offsets::kHashPlayerOpBribeClan == 0x5229C613u);
+static_assert(civ6_xp2_abi::offsets::kHashPlayerOpRansomClan == 0x3BCABF44u);
+static_assert(civ6_xp2_abi::offsets::kHashPlayerOpInciteClan == 0xD2A827ABu);
+// 4 UnitOperationTypes (Windows 1.0.12.74 binary-confirmed)
+static_assert(civ6_xp2_abi::offsets::kHashUnitOpCauseDisaster == 0xA92585ADu);
+static_assert(civ6_xp2_abi::offsets::kHashUnitOpExecuteScript == 0xA590BA46u);
+static_assert(civ6_xp2_abi::offsets::kHashUnitOpSoothsayerSacrifice == 0x6E290AF6u);
+static_assert(civ6_xp2_abi::offsets::kHashUnitOpSpyZombify == 0x8C676517u);
+// 17 UnitCommandTypes (Windows 1.0.12.74 binary-confirmed)
+static_assert(civ6_xp2_abi::offsets::kHashUnitCmdAreaDamageHeal == 0x2B5D4664u);
+static_assert(civ6_xp2_abi::offsets::kHashUnitCmdCompleteDistrict == 0xCC3352ACu);
+static_assert(civ6_xp2_abi::offsets::kHashUnitCmdCreateRandomRes == 0xDFDA903Bu);
+static_assert(civ6_xp2_abi::offsets::kHashUnitCmdDestroyDev == 0x55FBB654u);
+static_assert(civ6_xp2_abi::offsets::kHashUnitCmdExecuteScript == 0x4D75CF01u);
+static_assert(civ6_xp2_abi::offsets::kHashUnitCmdForceLevyMilitary == 0xE6A84CBEu);
+static_assert(civ6_xp2_abi::offsets::kHashUnitCmdGrantEnvoy == 0xBD267D77u);
+static_assert(civ6_xp2_abi::offsets::kHashUnitCmdKillWeakerUnit == 0x19D6E65Cu);
+static_assert(civ6_xp2_abi::offsets::kHashUnitCmdNavalGoldRaid == 0x9B988476u);
+static_assert(civ6_xp2_abi::offsets::kHashUnitCmdPetTheDog == 0xBA044881u);
+static_assert(civ6_xp2_abi::offsets::kHashUnitCmdRandomTechBoost == 0xA3ACD12Fu);
+static_assert(civ6_xp2_abi::offsets::kHashUnitCmdReleaseLevy == 0xA366B090u);
+static_assert(civ6_xp2_abi::offsets::kHashUnitCmdResourceInspire == 0x5EA3895Fu);
+static_assert(civ6_xp2_abi::offsets::kHashUnitCmdRestoreUnitMoves == 0x5FB835B2u);
+static_assert(civ6_xp2_abi::offsets::kHashUnitCmdTransformUnit == 0xA46EFBB1u);
+static_assert(civ6_xp2_abi::offsets::kHashUnitCmdTreatClanDisperse == 0x25EB8706u);
+static_assert(civ6_xp2_abi::offsets::kHashUnitCmdTreatClanRaid == 0xAD4CD51Eu);
 
 // Verify newly promoted aliases, offsets, vtable slots, flags & engine enums.
 static_assert(civ6_xp2_abi::offsets::kOffCityBuildQueue == civ6_xp2_abi::city::kBuildQueue);
@@ -733,12 +768,40 @@ static_assert(civ6_xp2_abi::host::game_vtbl::kGetCurrentTurn == 29u);
 static_assert(civ6_xp2_abi::host::istream_vtbl::kSlotCount == 12u);
 static_assert(civ6_xp2_abi::host::ostream_vtbl::kSlotCount == 7u);
 static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kSlotCount == 46u);
+static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kHasGameCoreLock == 6u);
+static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kTryGameCoreLock == 9u);
 static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kIsMainThread == 12u);
+static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kSendMessageById == 15u);
+static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kSendMessageToLocalById == 17u);
+static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kRegisterEvent == 18u);
+static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kRegisterEventParameter == 19u);
+static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kSendEventStream == 21u);
+static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kGetNetworkLocalPlayerId == 26u);
+static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kGetPathList == 27u);
+static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kGetPlayerColorTypeHash == 31u);
+static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kGetGameSyncManager == 33u);
+static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kIsTurnUnreadyRequested == 36u);
+static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kIsRequestingPlayerReactivation == 36u);
+static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kSetConfiguration == 37u);
+static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kSendConfigurationEvent == 38u);
 static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kGetGameplayDbPath == 39u);
 static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kGetConfigurationDbPath == 40u);
+static_assert(civ6_xp2_abi::host::engine_utility_vtbl::kGetLocalOptions == 44u);
 static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::ActionTypes::EndTurn) == 0x2CC9A6B5u);
 static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::ActionTypes::UnreadyTurn) == 0xBDAB643Du);
 static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::ActionTypes::Retire) == 0xF14E497Eu);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::ActionTypes::GameUpdate) == 0xB186B9FBu);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::ActionTypes::GamePaused) == 0x6F12C218u);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::ActionTypes::PlayerConnect) == 0x23CABDA3u);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::ActionTypes::PlayerDisconnect) == 0x41E7A9A4u);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::ActionTypes::PlayerSwap) == 0xDD63E281u);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::ActionTypes::PlayerModStatus) == 0x81D781CAu);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::ActionTypes::PlayerSnapshotRequested) == 0x79ABA4FEu);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::ActionTypes::PlayerSnapshotProcessed) == 0xC602A4DAu);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::ActionTypes::HostMigrationStarted) == 0x54A274F6u);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::ActionTypes::HostMigrationFinished) == 0x7D1B3C78u);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::ActionTypes::PlayByCloudYourTurn) == 0x1EC6A3BFu);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::ActionTypes::PlayByCloudNewComplete) == 0xC382D863u);
 static_assert(static_cast<int32_t>(civ6_xp2_abi::host::SlotStatus::Computer) == 1);
 static_assert(static_cast<int32_t>(civ6_xp2_abi::host::SlotStatus::Taken) == 3);
 static_assert(static_cast<int32_t>(civ6_xp2_abi::host::DirectionTypes::Count) == 6);
@@ -755,6 +818,7 @@ static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::EndTurnBlockingTypes::Re
 static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::EndTurnBlockingTypes::WorldCongressSession) == 0xB8251565u);
 static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::EndTurnBlockingTypes::Artifact) == 0xF1FF2B17u);
 static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::EndTurnBlockingTypes::WorldCongressLook) == 0x672ED501u);
+static_assert(static_cast<uint32_t>(civ6_xp2_abi::host::EndTurnBlockingTypes::WorldCongressResults) == 0xF7C224A5u);
 
 int Check(bool cond, const char* msg) {
     if (!cond) {

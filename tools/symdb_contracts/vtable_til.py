@@ -927,6 +927,13 @@ _POD_STRUCT_TIL_MAP: Dict[str, Tuple[str, ...]] = {
     "ComponentID": ("GameCore::Player::ComponentID",),
 }
 
+# Verified Win64 x64 alignment overrides where IDA TIL metadata disagrees with
+# actual 1.0.12.74 machine code (e.g. ComponentID is 8-byte aligned in MSVC x64:
+# CityPlots 0x04BE50, ObjectPairing::Add 0x0B0890, GameModifierAnalysis 0x48C8B0).
+_POD_STRUCT_TIL_ALIGN_OVERRIDES: Dict[str, int] = {
+    "ComponentID": 8,
+}
+
 _ENUM_TIL_MAP: Dict[str, str] = {
     "ActionTypes": "ActionTypes",
     "SlotStatus": "SlotStatus",
@@ -990,6 +997,11 @@ _DWARF_ENUM_MAP: Dict[str, str] = {
 _DWARF_POD_PREFIX_STRUCT_MAP: Dict[str, str] = {
     "UnitInitializationParameters": "GameCore::Unit::InitializationParameters",
 }
+
+# Pure-POD DWARF structs whose proven Win64 sizeof matches linux_size.
+_DWARF_POD_EXACT_SIZE_STRUCTS = frozenset({
+    "UnitInitializationParameters",
+})
 
 _UNIT_SUBOBJECT_PREFIXES = (
     "kOffUnitArchState",
@@ -1250,17 +1262,18 @@ def check_til_types(
             stats["structs_checked"] += 1
             til_size = int(til_st.get("size", 0))
             til_align = int(til_st.get("align", 0) or 0)
+            expected_align = _POD_STRUCT_TIL_ALIGN_OVERRIDES.get(sname, til_align)
             if info["size"] is not None and info["size"] != til_size:
                 stats["violations"] += 1
                 errors.append(
                     f"[TilTypes] {hdr.name} sizeof({sname}) == {info['size']} (0x{info['size']:x}) "
                     f"mismatches TIL {til_name} size {til_size} (0x{til_size:x})"
                 )
-            if info["align"] is not None and til_align > 0 and info["align"] != til_align:
+            if info["align"] is not None and expected_align > 0 and info["align"] != expected_align:
                 stats["violations"] += 1
                 errors.append(
                     f"[TilTypes] {hdr.name} alignof({sname}) == {info['align']} "
-                    f"mismatches TIL {til_name} align {til_align}"
+                    f"mismatches expected {til_name} align {expected_align}"
                 )
 
             fields_by_off = {
@@ -1645,6 +1658,14 @@ def check_dwarf_types(
                 if isinstance(f, dict) and "linux_offset" in f
             }
             stats["structs_checked"] += 1
+            if sname in _DWARF_POD_EXACT_SIZE_STRUCTS and info.get("size") is not None:
+                dw_size = dw_st.get("linux_size")
+                if dw_size is not None and int(info["size"]) != int(dw_size):
+                    stats["violations"] += 1
+                    errors.append(
+                        f"[DwarfTypes] {hdr.name} sizeof({sname}) == {info['size']} (0x{info['size']:x}) "
+                        f"mismatches DWARF {dw_sname} size {int(dw_size)} (0x{int(dw_size):x})"
+                    )
             for fname, foff in info["offsets"].items():
                 if fname.lower().startswith("pad"):
                     continue

@@ -5,4 +5,4 @@ static_assert(civ6_xp2_abi::offsets::kOffGameCurrentTurn == 0x0C0u);
 static_assert(civ6_xp2_abi::offsets::kHashPlayerOpChooseTech == 0x6E273371u);
 static_assert(civ6_xp2_abi::offsets::kResTargetTypePlayer == 0);
 static_assert(civ6_xp2_abi::offsets::kHashCityCmdPurchase == 0x58DBB288u);
-static_assert(sizeof(civ6_xp2_abi::UnitInitializationParameters) == 28u);
+static_assert(sizeof(civ6_xp2_abi::UnitInitializationParameters) == 32u);

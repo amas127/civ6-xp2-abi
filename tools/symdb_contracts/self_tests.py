@@ -27,6 +27,7 @@ from .vtable_til import (
     check_dwarf_types,
     check_game_rules_doc,
     check_header_hash_comments,
+    check_til_types,
     check_vtable_contracts,
     check_vtbl_rva_owners,
 )
@@ -1979,13 +1980,23 @@ def run_self_tests() -> int:
             "enum class VariantValueType : uint16_t { None = 0, Bool = 1, Int32 = 2 };\n"
             "enum class DiplomaticVisibilityType : int32_t { None = 0, Limited = 1 };\n"
             "enum class EspionageResultType : int32_t { None = -1, Count = 6 };\n"
-            "static_assert(sizeof(UnitInitializationParameters) == 28);\n"
+            "static_assert(sizeof(UnitInitializationParameters) == 32);\n"
             "static_assert(offsetof(UnitInitializationParameters, unitType) == 0x04);\n",
             encoding="utf-8",
         )
         dw_errs_ok, _, dw_stats_ok = check_dwarf_types(dw_json, offsets_header=dw_off_ok)
         if dw_errs_ok or dw_stats_ok["enums_checked"] != 3 or dw_stats_ok["offsets_checked"] != 1:
             print(f"SELF-TEST FAIL: Case 55 valid dwarf check got errs={dw_errs_ok}, stats={dw_stats_ok}", file=sys.stderr)
+            return 1
+        dw_off_bad_size = tmp / "DwOff_bad_size.h"
+        dw_off_bad_size.write_text(
+            "static_assert(sizeof(UnitInitializationParameters) == 28);\n"
+            "static_assert(offsetof(UnitInitializationParameters, unitType) == 0x04);\n",
+            encoding="utf-8",
+        )
+        dw_errs_bad_size, _, _ = check_dwarf_types(dw_json, offsets_header=dw_off_bad_size)
+        if not dw_errs_bad_size:
+            print("SELF-TEST FAIL: Case 55 wrong sizeof(UnitInitializationParameters) passed unexpectedly", file=sys.stderr)
             return 1
         dw_off_bad = tmp / "DwOff_bad.h"
         dw_off_bad.write_text(
@@ -1995,6 +2006,46 @@ def run_self_tests() -> int:
         dw_errs_bad, _, _ = check_dwarf_types(dw_json, offsets_header=dw_off_bad)
         if not dw_errs_bad:
             print("SELF-TEST FAIL: Case 55 wrong offsetof(UnitInitializationParameters) passed unexpectedly", file=sys.stderr)
+            return 1
+
+        # Case 55b: ComponentID Win64 alignof override (8) over stale TIL align (4)
+        cid_til_json = {
+            "structs": {
+                "GameCore::Player::ComponentID": {
+                    "size": 8,
+                    "align": 4,
+                    "fields": [
+                        {"name": "playerId", "offset": 0},
+                        {"name": "componentType", "offset": 2},
+                        {"name": "id", "offset": 4},
+                    ],
+                }
+            },
+            "enums": {},
+        }
+        cid_hdr_ok = tmp / "Cid_ok.h"
+        cid_hdr_ok.write_text(
+            "static_assert(sizeof(ComponentID) == 8);\n"
+            "static_assert(alignof(ComponentID) == 8);\n"
+            "static_assert(offsetof(ComponentID, playerId) == 0x00);\n"
+            "static_assert(offsetof(ComponentID, componentType) == 0x02);\n"
+            "static_assert(offsetof(ComponentID, id) == 0x04);\n",
+            encoding="utf-8",
+        )
+        cid_errs_ok, _, _ = check_til_types(cid_til_json, abi_header=cid_hdr_ok)
+        if cid_errs_ok:
+            print(f"SELF-TEST FAIL: Case 55b valid ComponentID alignof==8 failed: {cid_errs_ok}", file=sys.stderr)
+            return 1
+        cid_hdr_bad = tmp / "Cid_bad.h"
+        cid_hdr_bad.write_text(
+            "static_assert(sizeof(ComponentID) == 8);\n"
+            "static_assert(alignof(ComponentID) == 4);\n"
+            "static_assert(offsetof(ComponentID, playerId) == 0x00);\n",
+            encoding="utf-8",
+        )
+        cid_errs_bad, _, _ = check_til_types(cid_til_json, abi_header=cid_hdr_bad)
+        if not cid_errs_bad:
+            print("SELF-TEST FAIL: Case 55b wrong ComponentID alignof==4 passed unexpectedly", file=sys.stderr)
             return 1
 
         # Case 56: check_header_hash_comments

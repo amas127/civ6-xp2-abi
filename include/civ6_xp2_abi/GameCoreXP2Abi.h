@@ -150,12 +150,13 @@ inline constexpr uint16_t kComponentTypeUnit     = 1;
 inline constexpr uint16_t kComponentTypeCity     = 2;
 inline constexpr uint16_t kComponentTypeDistrict = 3;
 
-struct ComponentID {
+struct alignas(8) ComponentID {
     int16_t  playerId      = -1;  // +0x00 (-1 = invalid)
     uint16_t componentType = 0;   // +0x02 (kComponentType*)
     int32_t  id            = -1;  // +0x04 (-1 = invalid)
 };
 static_assert(sizeof(ComponentID) == 8, "ComponentID must be 8 bytes");
+static_assert(alignof(ComponentID) == 8, "ComponentID must be 8-byte aligned");
 static_assert(offsetof(ComponentID, playerId) == 0x00, "ComponentID::playerId offset mismatch");
 static_assert(offsetof(ComponentID, componentType) == 0x02, "ComponentID::componentType offset mismatch");
 static_assert(offsetof(ComponentID, id) == 0x04, "ComponentID::id offset mismatch");
@@ -278,7 +279,7 @@ static_assert(offsetof(VisibilityLayerRaw, count) == visibility_layer::kCount,
 static_assert(offsetof(VisibilityLayerRaw, vals) == visibility_layer::kVals,
               "VisibilityLayerRaw::vals offset mismatch");
 
-// GameCore::Unit::InitializationParameters (28 B POD struct for Player::Units::Create)
+// GameCore::Unit::InitializationParameters (32 B POD struct, align 8, for Player::Units::Create)
 struct UnitInitializationParameters {
     int32_t     templateType = -1;                           // +0x00 m_eTemplate (-1 = default)
     int32_t     unitType     = -1;                           // +0x04 m_eUnitTypeHash (UnitTypes index or MakeHash("UNIT_*"))
@@ -287,10 +288,10 @@ struct UnitInitializationParameters {
     ComponentID cityId       = {-1, kComponentTypeCity, -1}; // +0x10 m_CityID (componentType = kComponentTypeCity)
     uint8_t     doNotName    = 0u;                           // +0x18 m_bDoNotName
     uint8_t     startsLevied = 0u;                           // +0x19 m_StartsLevied
-    uint8_t     pad[2]       = {};                           // +0x1A tail padding
+    uint8_t     pad[6]       = {};                           // +0x1A..+0x1F tail padding
 };
-static_assert(sizeof(UnitInitializationParameters) == 28, "UnitInitializationParameters must be 28 bytes");
-static_assert(alignof(UnitInitializationParameters) == 4, "UnitInitializationParameters must be 4-byte aligned");
+static_assert(sizeof(UnitInitializationParameters) == 32, "UnitInitializationParameters must be 32 bytes");
+static_assert(alignof(UnitInitializationParameters) == 8, "UnitInitializationParameters must be 8-byte aligned");
 static_assert(offsetof(UnitInitializationParameters, templateType) == 0x00,
               "UnitInitializationParameters::templateType offset mismatch");
 static_assert(offsetof(UnitInitializationParameters, unitType) == 0x04,

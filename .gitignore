@@ -5,6 +5,7 @@ target/
 crates/symdb-idb/Cargo.lock
 .ghidra-projects/
 artifacts/
+civ6-gamecore-reference/
 legacy/
 __pycache__/
 *.py[cod]

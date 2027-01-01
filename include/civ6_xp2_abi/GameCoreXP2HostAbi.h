@@ -210,33 +210,48 @@ inline constexpr std::size_t kDestroy                   = 1;
 inline constexpr std::size_t kGetScriptSystem           = 2;
 inline constexpr std::size_t kGetLoggingManager         = 3;
 inline constexpr std::size_t kGetAchievements           = 4;
-inline constexpr std::size_t kGetGameSummary            = 5;
-inline constexpr std::size_t kReleaseLock               = 7;
-inline constexpr std::size_t kAcquireLock               = 8;
-inline constexpr std::size_t kIsCurrentThread           = 10;
-inline constexpr std::size_t kIsExecuting               = 11;
-inline constexpr std::size_t kIsMainThread              = 12;  // MUST return false on sim thread (pathfinder guard)
-inline constexpr std::size_t kRequestTurnUnready        = 13;  // bool (playerId, subType)
-inline constexpr std::size_t kSendMessage               = 14;  // void (const MemoryStreamHeader*)
-inline constexpr std::size_t kSendMessageToLocal        = 16;  // void (const MemoryStreamHeader*)
-inline constexpr std::size_t kSendEvent                 = 20;
-inline constexpr std::size_t kSendCacheUpdate1          = 22;
-inline constexpr std::size_t kSendCacheUpdate2          = 23;
-inline constexpr std::size_t kSendStatus                = 24;
-inline constexpr std::size_t kSendNotification          = 25;
-inline constexpr std::size_t kGetFolder                 = 28;
-inline constexpr std::size_t kBeginReportingBlock       = 29;
-inline constexpr std::size_t kEndReportingBlock         = 30;
-inline constexpr std::size_t kGetTypeName               = 32;
-inline constexpr std::size_t kGetAutoArchiveRegistry    = 34;
-inline constexpr std::size_t kActionProcessed           = 35;
-inline constexpr std::size_t kIsTurnUnreadyRequested    = 36;  // bool () -> false to avoid unreadying active turns
-inline constexpr std::size_t kGetGameplayDbPath         = 39;  // const char* () -> Gameplay SQLite path
-inline constexpr std::size_t kGetConfigurationDbPath    = 40;  // const char* () -> Configuration SQLite path
-inline constexpr std::size_t kIsModPath                 = 41;
-inline constexpr std::size_t kResolveModPath            = 42;
-inline constexpr std::size_t kGetOptions                = 43;  // IOptions* (uint32_t optionsHash); IOptions slot [13] = GetValue
-inline constexpr std::size_t kGetCapabilityAllowance    = 45;
+inline constexpr std::size_t kGetGameSummary                 = 5;
+inline constexpr std::size_t kHasGameCoreLock                = 6;   // bool ()
+inline constexpr std::size_t kReleaseLock                    = 7;
+inline constexpr std::size_t kAcquireLock                    = 8;
+inline constexpr std::size_t kTryGameCoreLock                = 9;   // bool ()
+inline constexpr std::size_t kIsCurrentThread                = 10;
+inline constexpr std::size_t kIsExecuting                    = 11;
+inline constexpr std::size_t kIsMainThread                   = 12;  // MUST return false on sim thread (pathfinder guard)
+inline constexpr std::size_t kRequestTurnUnready             = 13;  // bool (playerId, subType)
+inline constexpr std::size_t kSendMessage                    = 14;  // void (const MemoryStreamHeader*) — MemoryOStream& overload (MSVC order: 14 before 15)
+inline constexpr std::size_t kSendMessageById                = 15;  // void (uint32_t) — retail EXE no-op stub (0x974560); MSVC overload after slot 14
+inline constexpr std::size_t kSendMessageToLocal             = 16;  // void (const MemoryStreamHeader*) — MemoryOStream& overload (MSVC order: 16 before 17)
+inline constexpr std::size_t kSendMessageToLocalById         = 17;  // void (uint32_t) — retail EXE no-op stub (0x974560); MSVC overload after slot 16
+inline constexpr std::size_t kRegisterEvent                  = 18;  // void (uint32_t)
+inline constexpr std::size_t kRegisterEventParameter         = 19;  // void (uint32_t, uint32_t, uint32_t)
+inline constexpr std::size_t kSendEvent                      = 20;  // void (uint32_t eventId, const TypedVariantMap&) — MSVC overload before slot 21
+inline constexpr std::size_t kSendEventStream                = 21;  // void (uint32_t, OStream&) — retail EXE no-op stub (0x974560); MSVC overload after slot 20
+inline constexpr std::size_t kSendCacheUpdate1               = 22;  // void (uint32_t id, uint64_t cacheEventStreamId) — 3-arg overload (MSVC order: 22 before 23)
+inline constexpr std::size_t kSendCacheUpdate2               = 23;  // void (uint32_t, uint32_t, uint64_t cacheEventStreamId) — 4-arg overload (MSVC order: 23 after 22)
+inline constexpr std::size_t kSendStatus                     = 24;
+inline constexpr std::size_t kSendNotification               = 25;
+inline constexpr std::size_t kGetNetworkLocalPlayerId        = 26;  // int32_t () -> PlayerTypes
+inline constexpr std::size_t kGetPathList                    = 27;  // void (const char*, Vector<Path>&)
+inline constexpr std::size_t kGetFolder                      = 28;
+inline constexpr std::size_t kBeginReportingBlock            = 29;
+inline constexpr std::size_t kEndReportingBlock              = 30;
+inline constexpr std::size_t kGetPlayerColorTypeHash         = 31;  // uint32_t (PlayerColorTypes)
+inline constexpr std::size_t kGetTypeName                    = 32;
+inline constexpr std::size_t kGetGameSyncManager             = 33;  // void* () const
+inline constexpr std::size_t kGetAutoArchiveRegistry         = 34;
+inline constexpr std::size_t kActionProcessed                = 35;
+inline constexpr std::size_t kIsTurnUnreadyRequested         = 36;  // bool (int32_t playerId); DLL 0x5C882 passes PlayerTypes in edx, retail EXE 0x1C9660 ignores edx
+inline constexpr std::size_t kIsRequestingPlayerReactivation = 36;  // alias for slot 36 (bool (PlayerTypes) const)
+inline constexpr std::size_t kSetConfiguration               = 37;  // void (const TypedVariantMap&)
+inline constexpr std::size_t kSendConfigurationEvent         = 38;  // void (uint32_t, const TypedVariantVectorMap&, const TypedVariantMap&)
+inline constexpr std::size_t kGetGameplayDbPath              = 39;  // const char* () -> Gameplay SQLite path
+inline constexpr std::size_t kGetConfigurationDbPath         = 40;  // const char* () -> Configuration SQLite path
+inline constexpr std::size_t kIsModPath                      = 41;
+inline constexpr std::size_t kResolveModPath                 = 42;
+inline constexpr std::size_t kGetOptions                     = 43;  // IOptions* (uint32_t optionsHash); IOptions slot [13] = GetValue (MSVC order: 43 before 44)
+inline constexpr std::size_t kGetLocalOptions                = 44;  // IOptions* () — 0-arg overload (MSVC overload after slot 43)
+inline constexpr std::size_t kGetCapabilityAllowance         = 45;
 }  // namespace engine_utility_vtbl
 
 // Platform::Job (2 slots)
@@ -250,10 +265,22 @@ inline constexpr std::size_t kExecute                   = 1;   // void (uint32_t
 // ---------------------------------------------------------------------------
 
 enum class ActionTypes : uint32_t {
-    EndTurn     = MakeHash("ACTION_ENDTURN"),      // 0x2CC9A6B5u (751412917)
-    UnreadyTurn = MakeHash("ACTION_UNREADYTURN"),  // 0xBDAB643Du (3182126141)
-    Retire      = MakeHash("ACTION_RETIRE"),       // 0xF14E497Eu (4048439678)
-    None        = 0xFFFFFFFFu,
+    EndTurn                 = MakeHash("ACTION_ENDTURN"),                    // 0x2CC9A6B5u (751412917)
+    UnreadyTurn             = MakeHash("ACTION_UNREADYTURN"),                // 0xBDAB643Du (3182126141)
+    Retire                  = MakeHash("ACTION_RETIRE"),                     // 0xF14E497Eu (4048439678)
+    GameUpdate              = MakeHash("ACTION_GAME_UPDATE"),                // 0xB186B9FBu
+    GamePaused              = MakeHash("ACTION_GAME_PAUSED"),                // 0x6F12C218u
+    PlayerConnect           = MakeHash("ACTION_PLAYER_CONNECT"),             // 0x23CABDA3u
+    PlayerDisconnect        = MakeHash("ACTION_PLAYER_DISCONNECT"),          // 0x41E7A9A4u
+    PlayerSwap              = MakeHash("ACTION_PLAYER_SWAP"),                // 0xDD63E281u
+    PlayerModStatus         = MakeHash("ACTION_PLAYER_MOD_STATUS"),          // 0x81D781CAu
+    PlayerSnapshotRequested = MakeHash("ACTION_PLAYER_SNAPSHOT_REQUESTED"),  // 0x79ABA4FEu
+    PlayerSnapshotProcessed = MakeHash("ACTION_PLAYER_SNAPSHOT_PROCESSED"),  // 0xC602A4DAu
+    HostMigrationStarted    = MakeHash("ACTION_HOST_MIGRATION_STARTED"),     // 0x54A274F6u
+    HostMigrationFinished   = MakeHash("ACTION_HOST_MIGRATION_FINISHED"),    // 0x7D1B3C78u
+    PlayByCloudYourTurn     = MakeHash("ACTION_PLAYBYCLOUD_YOURTURN"),       // 0x1EC6A3BFu
+    PlayByCloudNewComplete  = MakeHash("ACTION_PLAYBYCLOUD_NEWCOMPLETE"),    // 0xC382D863u
+    None                    = 0xFFFFFFFFu,
 };
 
 enum class SlotStatus : int32_t {
@@ -352,6 +379,7 @@ enum class EndTurnBlockingTypes : uint32_t {
     UnitNeedsOrders           = MakeHash("ENDTURN_BLOCKING_UNIT_NEEDS_ORDERS"), // 0x24BD94C9u
     UnitPromotion             = MakeHash("ENDTURN_BLOCKING_UNIT_PROMOTION"), // 0x65BB38F4u
     WorldCongressLook         = MakeHash("ENDTURN_BLOCKING_WORLD_CONGRESS_LOOK"), // 0x672ED501u
+    WorldCongressResults      = MakeHash("ENDTURN_BLOCKING_WORLD_CONGRESS_RESULTS"), // 0xF7C224A5u
 };
 
 }  // namespace civ6_xp2_abi::host
