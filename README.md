@@ -37,13 +37,15 @@ add_subdirectory(third-party/civ6-xp2-abi) # or your submodule path
 target_link_libraries(my_mod PRIVATE civ6_xp2_abi)
 ```
 
-To build and run the standalone ABI unit tests:
+To build and run the standalone ABI unit tests (including per-header standalone compilation under strict warnings, multi-TU ODR verification, and ELF/COFF zero-static-initializer / zero-TLS object inspection; pass `-DCMAKE_CXX_STANDARD=23` to also test C++23):
 
 ```bash
 cmake -S . -B build -DCIV6_XP2_ABI_BUILD_TESTS=ON
 cmake --build build
-ctest --test-dir build --output-on-failure
+ctest --test-dir build --output-on-failure -V
 ```
+
+GitHub Actions CI (`.github/workflows/ci.yml`) continuously verifies Linux GCC/Clang (C++20 and C++23), MinGW-w64 Win64 cross-compilation, native Windows MSVC x64, Python self-tests, and `cargo test --workspace`.
 
 ## Canonical Symbol Database (`civ6-symdb/1.0`)
 

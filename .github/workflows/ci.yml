@@ -1,0 +1,116 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-cpp:
+    name: Linux (${{ matrix.compiler }} / C++${{ matrix.cxx_standard }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc, clang]
+        cxx_standard: [20, 23]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: |
+          CXX_BIN="${{ matrix.compiler == 'gcc' && 'g++' || 'clang++' }}"
+          "$CXX_BIN" --version
+          cmake -S . -B build \
+            -DCMAKE_CXX_COMPILER="$CXX_BIN" \
+            -DCIV6_XP2_ABI_BUILD_TESTS=ON \
+            -DCMAKE_CXX_STANDARD=${{ matrix.cxx_standard }}
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Run CTest
+        run: |
+          ctest --test-dir build -N | grep -q "civ6_xp2_abi_zero_init"
+          ctest --test-dir build --output-on-failure -V
+
+  mingw-win64:
+    name: MinGW-w64 Win64 Cross-Compile (C++20)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install MinGW-w64 x86_64 toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64
+
+      - name: Cross-compile standalone headers, ODR test, and ABI test
+        run: |
+          mkdir -p build-mingw
+          CXXFLAGS="-std=c++20 -Wall -Wextra -Werror -Wpedantic -fno-exceptions -Iinclude"
+          x86_64-w64-mingw32-g++ --version
+          for src in \
+            tests/standalone_civ_hash.cpp \
+            tests/standalone_abi.cpp \
+            tests/standalone_offsets.cpp \
+            tests/standalone_host_abi.cpp \
+            tests/standalone_rvas.cpp \
+            tests/odr_tu1.cpp \
+            tests/odr_tu2.cpp; do
+            base="$(basename "$src" .cpp)"
+            x86_64-w64-mingw32-g++ $CXXFLAGS -c "$src" -o "build-mingw/${base}.o"
+          done
+          x86_64-w64-mingw32-g++ $CXXFLAGS build-mingw/odr_tu1.o build-mingw/odr_tu2.o -o build-mingw/test_civ6_xp2_abi_odr.exe
+          x86_64-w64-mingw32-g++ $CXXFLAGS tests/test_abi.cpp -o build-mingw/test_civ6_xp2_abi.exe
+
+      - name: Verify zero static initializers and zero TLS in COFF objects
+        run: |
+          python3 tests/check_zero_init.py \
+            --tool x86_64-w64-mingw32-objdump \
+            --verbose \
+            build-mingw/standalone_civ_hash.o \
+            build-mingw/standalone_abi.o \
+            build-mingw/standalone_offsets.o \
+            build-mingw/standalone_host_abi.o \
+            build-mingw/standalone_rvas.o \
+            build-mingw/odr_tu1.o \
+            build-mingw/odr_tu2.o
+
+  windows-msvc:
+    name: Windows MSVC (x64 / C++20)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: cmake -S . -B build -A x64 -DCIV6_XP2_ABI_BUILD_TESTS=ON -DCMAKE_CXX_STANDARD=20
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Run CTest
+        run: ctest --test-dir build -C Release --output-on-failure -V
+
+  tools-python-rust:
+    name: Python Validators & Rust Workspace
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run Python self-tests
+        run: |
+          python3 tests/check_zero_init.py --run-self-tests
+          python3 tools/symdb_check.py --run-self-tests
+          python3 tools/symdb_merge.py --run-self-tests
+          python3 tools/check_symdb_contracts.py --run-self-tests
+
+      - name: Run Rust workspace tests
+        run: cargo test --workspace
