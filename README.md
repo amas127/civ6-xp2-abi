@@ -1,6 +1,6 @@
 # civ6-xp2-abi
 
-Clean-room, header-only C++17 ABI definitions, canonical symbol-database (`civ6-symdb/1.0`) schemas, contract verification scripts, and optional local extraction tooling for **Civilization VI: Gathering Storm (XP2)** single-player modding interoperability (`GameCore_XP2_FinalRelease.dll`, x86-64; tested on build `1.0.12.74`).
+Clean-room, header-only C++20 ABI definitions, canonical symbol-database (`civ6-symdb/1.0`) schemas, contract verification scripts, and optional local extraction tooling for **Civilization VI: Gathering Storm (XP2)** single-player modding interoperability (`GameCore_XP2_FinalRelease.dll`, x86-64; tested on build `1.0.12.74`).
 
 ## Purpose
 
@@ -17,7 +17,7 @@ Multiple C++ native mods and performance modules targeting Civilization VI: Gath
 
 ## Layered Headers
 
-All five headers are pure C++17+ `constexpr` (zero Windows headers, zero STL containers, zero static constructors/destructors, zero `.tls`). Include only the layers your project needs:
+All five headers are pure C++20+ `constexpr` (zero Windows headers, zero STL containers, zero static constructors/destructors, zero `.tls`). Include only the layers your project needs:
 
 | Header | Namespace | Contents | When to Use |
 |---|---|---|---|
@@ -25,7 +25,7 @@ All five headers are pure C++17+ `constexpr` (zero Windows headers, zero STL con
 | `include/civ6_xp2_abi/GameCoreXP2Offsets.h` | `civ6_xp2_abi::offsets` | Comprehensive struct field offsets, strides, sizes, bitmasks, enum/domain indices, vtable slot indices, and precomputed `MakeHash` parameter/value constants. Aliases offsets already defined in `GameCoreXP2Abi.h` (single source of truth). | Include when reading/inspecting GameCore object memory layouts without pulling in function RVAs. |
 | `include/civ6_xp2_abi/GameCoreXP2HostAbi.h` | `civ6_xp2_abi::host` (+ `context_vtbl`, `game_vtbl`, `istream_vtbl`, `ostream_vtbl`, `engine_utility_vtbl`, `job_vtbl`) | Opt-in GameCore-side host & serialization POD structs (`Guid`, `MemoryBuffer`, `FastDelegate1MemBuf`, `StreamReadRequest`, `MemoryStreamHeader`, `TempHeap`), `IEngineUtility1` GUIDs, MSVC-x64 vtable slot indices (`IContext1`, `IGame1`, `IStream`, `OStream`, `IEngineUtility1`, `Platform::Job`), and verified host/turn enums (`ActionTypes`, `SlotStatus`, `DirectionTypes`, `FlowDirectionTypes`, `TurnPhaseTypes`, `VariantValueType`, `EndTurnBlockingTypes`). | **Opt-in.** Include when building a headless host, serializer, or custom loader interfacing with `DllCreateGameContext`. |
 | `include/civ6_xp2_abi/GameCoreXP2Rvas.h` | `civ6_xp2_abi::rva` | Opt-in Relative Virtual Address (RVA) table for `GameCore_XP2_FinalRelease.dll` functions, vtables (`kVtbl*`), and static data/GUID slots (tested on build `1.0.12.74`). | **Opt-in only.** Include when targeting the tested binary RVA layout directly. Runtime mods targeting multi-build portability should resolve functions dynamically via symbols or patterns instead of hardcoding RVAs from this header. |
-| `include/civ6_xp2_abi/CivHash.h` | `civ6_xp2_abi` | Clean-room C++17/C++20 `constexpr` and runtime Slicing-by-8 IEEE 802.3 CRC-32 (`MakeHash`, polynomial `0xEDB88320`, initial value `0xFFFFFFFF`, no final XOR; `nullptr -> 0u`). Optional `libdeflate` runtime acceleration via `CIV6_XP2_ABI_USE_LIBDEFLATE`. | Include whenever computing or verifying Civ VI identifier hashes at compile time or runtime. |
+| `include/civ6_xp2_abi/CivHash.h` | `civ6_xp2_abi` | Clean-room C++20 `constexpr` and runtime Slicing-by-8 IEEE 802.3 CRC-32 (`MakeHash`, polynomial `0xEDB88320`, initial value `0xFFFFFFFF`, no final XOR; `nullptr -> 0u`). Optional `libdeflate` runtime acceleration via `CIV6_XP2_ABI_USE_LIBDEFLATE`. | Include whenever computing or verifying Civ VI identifier hashes at compile time or runtime. |
 
 ## CMake Usage
 
@@ -128,7 +128,7 @@ Checks performed:
 
 ## Optional Local Extraction Crates & Pipeline Tooling
 
-The C++17 headers (`civ6_xp2_abi`) and Python validators have **zero Rust or Ghidra dependencies**. For local symbol-database generation and overlay extraction on Linux, this repository includes optional Rust crates and headless pipeline scripts:
+The C++20 headers (`civ6_xp2_abi`) and Python validators have **zero Rust or Ghidra dependencies**. For local symbol-database generation and overlay extraction on Linux, this repository includes optional Rust crates and headless pipeline scripts:
 
 ### Default Cargo Workspace Crates
 

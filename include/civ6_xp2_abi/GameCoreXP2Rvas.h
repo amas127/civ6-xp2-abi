@@ -1,6 +1,6 @@
 #pragma once
 
-// Clean-room C++17 Relative Virtual Address (RVA) table for Civilization VI:
+// Clean-room C++20 Relative Virtual Address (RVA) table for Civilization VI:
 // Gathering Storm (XP2) single-player modding interoperability
 // (Windows x86-64 GameCore_XP2_FinalRelease.dll; tested on build 1.0.12.74).
 //
@@ -14,7 +14,7 @@
 //     GameCoreXP2Offsets.h instead.
 //
 // Design constraints:
-//   - Pure C++17 constexpr header: zero Windows headers, zero STL, zero runtime logic,
+//   - Pure C++20 constexpr header: zero Windows headers, zero STL, zero runtime logic,
 //     zero static destructors, zero machine-code bytes.
 
 #include <cstdint>

@@ -1,6 +1,6 @@
 #pragma once
 
-// Clean-room C++17/C++20 IEEE 802.3 CRC-32 identifier hash (MakeHash).
+// Clean-room C++20 IEEE 802.3 CRC-32 identifier hash (MakeHash).
 //
 // Parameters:
 //   - Reflected polynomial: 0xEDB88320
@@ -13,13 +13,11 @@
 //   - Zero static destructors (all lookup tables are inline constexpr in .rdata).
 //   - Optional libdeflate runtime backend when CIV6_XP2_ABI_USE_LIBDEFLATE is defined.
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-
-#if defined(__cplusplus) && __cplusplus >= 202002L
 #include <type_traits>
-#endif
 
 #ifdef CIV6_XP2_ABI_USE_LIBDEFLATE
 #include "libdeflate.h"
@@ -53,32 +51,6 @@ constexpr Crc32SlicingTables BuildCrc32SlicingTables() noexcept {
 
 inline constexpr Crc32SlicingTables kCrc32Tables = BuildCrc32SlicingTables();
 
-inline constexpr bool IsLittleEndianHost() noexcept {
-#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__)
-    return __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__;
-#elif defined(_WIN32) || defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86) || defined(__aarch64__)
-    return true;
-#else
-    return false;
-#endif
-}
-
-inline constexpr bool IsConstantEvaluated() noexcept {
-#if defined(__cpp_lib_is_constant_evaluated) && __cpp_lib_is_constant_evaluated >= 201811L
-    return std::is_constant_evaluated();
-#elif defined(__has_builtin)
-#if __has_builtin(__builtin_is_constant_evaluated)
-    return __builtin_is_constant_evaluated();
-#else
-    return true;
-#endif
-#elif defined(_MSC_VER) && _MSC_VER >= 1925
-    return __builtin_is_constant_evaluated();
-#else
-    return true;
-#endif
-}
-
 constexpr uint32_t MakeHashConstexprBytes(const char* str, std::size_t len) noexcept {
     if (!str) return 0u;
     uint32_t h = 0xFFFFFFFFu;
@@ -106,7 +78,7 @@ inline uint32_t MakeHashRuntimeBytes(const uint8_t* p, std::size_t len) noexcept
 #else
     uint32_t h = 0xFFFFFFFFu;
     const auto& t = kCrc32Tables.entry;
-    if constexpr (IsLittleEndianHost()) {
+    if constexpr (std::endian::native == std::endian::little) {
         while (len >= 8u) {
             uint32_t lo = 0u;
             uint32_t hi = 0u;
@@ -160,7 +132,7 @@ inline uint32_t MakeHashRuntime(const char* str) noexcept {
 // Compile-time / runtime CRC-32 over a sized string (nullptr -> 0u).
 constexpr uint32_t MakeHash(const char* str, std::size_t len) noexcept {
     if (!str) return 0u;
-    if (detail::IsConstantEvaluated()) {
+    if (std::is_constant_evaluated()) {
         return detail::MakeHashConstexprBytes(str, len);
     }
     return detail::MakeHashRuntimeBytes(reinterpret_cast<const uint8_t*>(str), len);
@@ -169,7 +141,7 @@ constexpr uint32_t MakeHash(const char* str, std::size_t len) noexcept {
 // Compile-time / runtime CRC-32 over a NUL-terminated string (nullptr -> 0u).
 constexpr uint32_t MakeHash(const char* str) noexcept {
     if (!str) return 0u;
-    if (detail::IsConstantEvaluated()) {
+    if (std::is_constant_evaluated()) {
         return detail::MakeHashConstexprCstr(str);
     }
     return detail::MakeHashRuntimeBytes(reinterpret_cast<const uint8_t*>(str), std::strlen(str));

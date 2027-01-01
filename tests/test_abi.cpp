@@ -12,6 +12,13 @@
 
 namespace {
 
+#if defined(_MSVC_LANG)
+constexpr long kCppStandard = static_cast<long>(_MSVC_LANG);
+#else
+constexpr long kCppStandard = static_cast<long>(__cplusplus);
+#endif
+static_assert(kCppStandard >= 202002L, "civ6_xp2_abi requires C++20 or newer");
+
 // Independent bit-by-bit IEEE 802.3 CRC-32 reference (init 0xFFFFFFFF, poly 0xEDB88320, no final XOR).
 uint32_t ReferenceCrc32NoFinalXor(const uint8_t* data, std::size_t len) noexcept {
     if (!data) return 0u;
@@ -560,7 +567,7 @@ int main() {
 
     if (failures == 0) {
         std::printf("civ6_xp2_abi tests passed (C++%ld, lengths 0..64 x 8 alignments)\n",
-                    static_cast<long>(__cplusplus));
+                    kCppStandard);
     }
     return failures == 0 ? 0 : 1;
 }

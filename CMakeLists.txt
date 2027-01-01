@@ -2,14 +2,14 @@ cmake_minimum_required(VERSION 3.20)
 
 project(civ6_xp2_abi
     VERSION 0.1.0
-    DESCRIPTION "Clean-room C++17 ABI definitions for Civilization VI: Gathering Storm single-player modding interoperability"
+    DESCRIPTION "Clean-room C++20 ABI definitions for Civilization VI: Gathering Storm single-player modding interoperability"
     LANGUAGES CXX
 )
 
 add_library(civ6_xp2_abi INTERFACE)
 add_library(civ6_xp2_abi::civ6_xp2_abi ALIAS civ6_xp2_abi)
 
-target_compile_features(civ6_xp2_abi INTERFACE cxx_std_17)
+target_compile_features(civ6_xp2_abi INTERFACE cxx_std_20)
 target_include_directories(civ6_xp2_abi INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>

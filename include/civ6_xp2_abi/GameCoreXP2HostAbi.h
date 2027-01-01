@@ -1,11 +1,11 @@
 #pragma once
 
-// Clean-room C++17 opt-in Host & Serialization ABI definitions for Civilization VI:
+// Clean-room C++20 opt-in Host & Serialization ABI definitions for Civilization VI:
 // Gathering Storm (XP2) single-player modding / headless host interoperability
 // (x86-64; tested on build 1.0.12.74).
 //
 // Design constraints:
-//   - Pure C++17 constexpr header: zero Windows headers, zero STL, zero runtime logic,
+//   - Pure C++20 constexpr header: zero Windows headers, zero STL, zero runtime logic,
 //     zero static destructors, zero machine-code bytes.
 //   - Uses POD structs + vtable slot indices (no C++ `virtual ~T()` interfaces, avoiding
 //     MSVC 1-slot vs. Itanium/MinGW 2-slot virtual destructor ABI mismatches).

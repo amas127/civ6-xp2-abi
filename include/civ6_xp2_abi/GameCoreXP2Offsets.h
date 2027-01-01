@@ -1,6 +1,6 @@
 #pragma once
 
-// Clean-room C++17 struct field offsets, layout constants, enum values, bitmasks,
+// Clean-room C++20 struct field offsets, layout constants, enum values, bitmasks,
 // and precomputed MakeHash constants for Civilization VI: Gathering Storm (XP2)
 // single-player modding interoperability (x86-64; tested on build 1.0.12.74).
 //
@@ -10,7 +10,7 @@
 //   - Offsets already defined in GameCoreXP2Abi.h are aliased rather than duplicated.
 //
 // Design constraints:
-//   - Pure C++17 constexpr header: zero Windows headers, zero STL, zero runtime logic,
+//   - Pure C++20 constexpr header: zero Windows headers, zero STL, zero runtime logic,
 //     zero static destructors, zero machine-code bytes, zero function RVAs.
 
 #include "civ6_xp2_abi/CivHash.h"
